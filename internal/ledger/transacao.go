@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -70,14 +71,20 @@ type PayloadAvaliacao struct {
 }
 
 // DadosParaAssinar gera os bytes deterministicos da transacao para assinatura e verificacao.
+// Compacta o JSON do Payload para que espacos ou indentacao nao invalidem a assinatura.
 func (t Transacao) DadosParaAssinar() []byte {
+	payloadCompacto := t.Payload
+	var buf bytes.Buffer
+	if json.Compact(&buf, t.Payload) == nil {
+		payloadCompacto = buf.Bytes()
+	}
 	texto := fmt.Sprintf("%s|%s|%s|%d|%d|%s",
 		t.ID,
 		t.Tipo,
 		t.Origem,
 		t.Nonce,
 		t.Timestamp,
-		string(t.Payload),
+		string(payloadCompacto),
 	)
 	return []byte(texto)
 }

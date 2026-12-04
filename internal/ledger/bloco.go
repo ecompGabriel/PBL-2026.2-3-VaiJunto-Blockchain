@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Bloco representa uma unidade imutavel da blockchain contendo um lote de transacoes.
 type Bloco struct {
 	Index              int64       `json:"index"`              // Número sequencial: 0, 1, 2...
 	Timestamp          int64       `json:"timestamp"`          // Data/hora em Unix (auditoria)
