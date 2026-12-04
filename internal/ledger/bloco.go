@@ -20,10 +20,10 @@ type Bloco struct {
 }
 
 const (
-	// HashGenesisAnterior e o hash anterior fixo do bloco genesis.
-	HashGenesisAnterior = "0000000000000000000000000000000000000000000000000000000000000000"
-	// TimestampGenesis e fixo para que todas as empresas gerem exatamente o mesmo Bloco 0.
-	TimestampGenesis int64 = 1793923200
+	// HashInicialAnterior e o hash anterior fixo do bloco inicial.
+	HashInicialAnterior = "0000000000000000000000000000000000000000000000000000000000000000"
+	// TimestampInicial e fixo para que todas as empresas gerem exatamente o mesmo Bloco 0.
+	TimestampInicial int64 = 1793923200
 )
 
 // CalcularHash gera o SHA-256 deterministico do conteudo estrutural do bloco.
@@ -40,14 +40,14 @@ func (b Bloco) CalcularHash() string {
 	return hex.EncodeToString(soma[:])
 }
 
-// NovoBlocoGenesis cria o bloco inicial deterministico compartilhado por todas as empresas.
-func NovoBlocoGenesis() Bloco {
+// NovoBlocoInicial cria o bloco inicial deterministico compartilhado por todas as empresas.
+func NovoBlocoInicial() Bloco {
 	b := Bloco{
 		Index:      0,
-		Timestamp:  TimestampGenesis,
-		HashAnt:    HashGenesisAnterior,
+		Timestamp:  TimestampInicial,
+		HashAnt:    HashInicialAnterior,
 		Transacoes: []Transacao{},
-		EmpresasID: "consorcio-genesis",
+		EmpresasID: "consorcio-inicial",
 	}
 	b.Hash = b.CalcularHash()
 	return b
@@ -85,9 +85,9 @@ func ValidarCadeia(cadeia []Bloco) error {
 	if len(cadeia) == 0 {
 		return errors.New("cadeia vazia")
 	}
-	genesisEsperado := NovoBlocoGenesis()
-	if cadeia[0].Hash != genesisEsperado.Hash || cadeia[0].HashAnt != HashGenesisAnterior {
-		return errors.New("bloco genesis invalido ou adulterado")
+	inicialEsperado := NovoBlocoInicial()
+	if cadeia[0].Hash != inicialEsperado.Hash || cadeia[0].HashAnt != HashInicialAnterior {
+		return errors.New("bloco inicial invalido ou adulterado")
 	}
 	if err := cadeia[0].ValidarEstrutura(); err != nil {
 		return err
