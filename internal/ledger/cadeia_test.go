@@ -165,6 +165,24 @@ func TestCancelamentoGratuitoETardio(t *testing.T) {
 	if got := cadeia.ObterSaldo(motorista2.ChavePublica); got != 8 {
 		t.Fatalf("motorista2 deveria receber 8 (20%% de 40), obtido %d", got)
 	}
+
+	// Cancelamento tardio iniciado pelo motorista devolve 100% ao passageiro.
+	txLock3 := criarTransacaoAssinada(t, "l-3", TipoEscrowLock, passageiro, 6, 1000, PayloadEscrowLock{
+		ReservaID:    "res-mot-cancela",
+		ValorTotal:   80,
+		Trechos:      []TrechoEscrow{{MotoristaPubKey: motorista1.ChavePublica, EmpresaID: "empresa-a", Valor: 80}},
+		InicioViagem: inicioViagem,
+	})
+	txCancelMotorista := criarTransacaoAssinada(t, "x-3", TipoCancelamento, motorista1, 1, inicioViagem-300, PayloadCancelamento{
+		ReservaID: "res-mot-cancela",
+		Motivo:    "imprevisto mecanico",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txLock3, txCancelMotorista}, "empresa-a")); err != nil {
+		t.Fatalf("erro no cancelamento pelo motorista: %v", err)
+	}
+	if got := cadeia.ObterSaldo(passageiro.ChavePublica); got != 180 {
+		t.Fatalf("passageiro deveria receber reembolso integral (180), obtido %d", got)
+	}
 }
 
 func TestRejeitaReplaySaldoInsuficienteEAvaliacao(t *testing.T) {
@@ -214,10 +232,54 @@ func TestRejeitaReplaySaldoInsuficienteEAvaliacao(t *testing.T) {
 		t.Fatalf("nonce nao deveria ter avancado apos falha, obtido %d", got)
 	}
 
-	// Avaliacao com nota fora de 1..5 deve falhar.
-	txAvalRuim := criarTransacaoAssinada(t, "tx-aval-ruim", TipoAvaliacao, passageiro, 2, 1003, PayloadAvaliacao{
+	// Cria e conclui uma viagem real entre passageiro e motorista para testar avaliacoes.
+	txLock := criarTransacaoAssinada(t, "tx-lock-real", TipoEscrowLock, passageiro, 2, 1003, PayloadEscrowLock{
+		ReservaID:    "res-real",
+		ValorTotal:   30,
+		Trechos:      []TrechoEscrow{{MotoristaPubKey: motorista.ChavePublica, EmpresaID: "empresa-a", Valor: 30}},
+		InicioViagem: 5000,
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txLock}, "empresa-a")); err != nil {
+		t.Fatalf("erro ao travar escrow: %v", err)
+	}
+
+	// Avaliar antes de concluir a viagem (escrow ainda TRAVADO) deve falhar.
+	txAvalCedo := criarTransacaoAssinada(t, "tx-aval-cedo", TipoAvaliacao, passageiro, 3, 1004, PayloadAvaliacao{
 		Alvo:       motorista.ChavePublica,
-		ReservaID:  "res-1",
+		ReservaID:  "res-real",
+		Categoria:  "AVALIACAO",
+		Nota:       5,
+		Comentario: "viagem nem acabou",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txAvalCedo}, "empresa-a")); err == nil {
+		t.Fatal("esperava erro ao avaliar viagem antes da liberacao do escrow")
+	}
+
+	// Conclui a viagem (ESCROW_RELEASE).
+	txRelease := criarTransacaoAssinada(t, "tx-rel-real", TipoEscrowRelease, passageiro, 3, 6000, PayloadEscrowRelease{
+		ReservaID: "res-real",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txRelease}, "empresa-a")); err != nil {
+		t.Fatalf("erro ao liberar escrow: %v", err)
+	}
+
+	// Terceiro que nao viajou tentando avaliar o motorista deve ser rejeitado.
+	impostor, _ := GerarParChaves()
+	txImpostor := criarTransacaoAssinada(t, "tx-aval-impostor", TipoAvaliacao, impostor, 1, 6001, PayloadAvaliacao{
+		Alvo:       motorista.ChavePublica,
+		ReservaID:  "res-real",
+		Categoria:  "AVALIACAO",
+		Nota:       1,
+		Comentario: "ataque de reputacao",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txImpostor}, "empresa-a")); err == nil {
+		t.Fatal("esperava erro quando usuario que nao participou da viagem tenta avaliar")
+	}
+
+	// Avaliacao com nota fora de 1..5 deve falhar.
+	txAvalRuim := criarTransacaoAssinada(t, "tx-aval-ruim", TipoAvaliacao, passageiro, 4, 6002, PayloadAvaliacao{
+		Alvo:       motorista.ChavePublica,
+		ReservaID:  "res-real",
 		Categoria:  "AVALIACAO",
 		Nota:       6,
 		Comentario: "nota invalida",
@@ -226,16 +288,46 @@ func TestRejeitaReplaySaldoInsuficienteEAvaliacao(t *testing.T) {
 		t.Fatal("esperava erro para nota fora do intervalo 1..5")
 	}
 
-	// Avaliacao valida deve ser aceita.
-	txAvalBoa := criarTransacaoAssinada(t, "tx-aval-boa", TipoAvaliacao, passageiro, 2, 1004, PayloadAvaliacao{
+	// Avaliacao legitima apos conclusao da viagem deve ser aceita.
+	txAvalBoa := criarTransacaoAssinada(t, "tx-aval-boa", TipoAvaliacao, passageiro, 4, 6003, PayloadAvaliacao{
 		Alvo:       motorista.ChavePublica,
-		ReservaID:  "res-1",
+		ReservaID:  "res-real",
 		Categoria:  "AVALIACAO",
 		Nota:       5,
 		Comentario: "excelente viagem",
 	})
 	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txAvalBoa}, "empresa-a")); err != nil {
 		t.Fatalf("avaliacao valida deveria ser aceita: %v", err)
+	}
+}
+
+func TestValidarTransacaoEPropostaBlocoSemAlterarEstado(t *testing.T) {
+	cadeia, err := NovaCadeia("")
+	if err != nil {
+		t.Fatalf("erro ao criar cadeia: %v", err)
+	}
+
+	usuario, _ := GerarParChaves()
+	tx := criarTransacaoAssinada(t, "tx-sim", TipoCredito, usuario, 1, 1000, PayloadCredito{
+		Destino: usuario.ChavePublica,
+		Valor:   40,
+		Motivo:  "deposito",
+	})
+
+	if err := cadeia.ValidarTransacao(tx); err != nil {
+		t.Fatalf("transacao valida rejeitada na simulacao: %v", err)
+	}
+	proposta := NovoBloco(cadeia.UltimoBloco(), []Transacao{tx}, "empresa-a")
+	if err := cadeia.ValidarPropostaBloco(proposta); err != nil {
+		t.Fatalf("proposta de bloco valida rejeitada: %v", err)
+	}
+
+	// Nenhum efeito colateral deve ocorrer antes de AdicionarBloco.
+	if got := cadeia.ObterSaldo(usuario.ChavePublica); got != 0 {
+		t.Fatalf("saldo deveria continuar 0 apos pre-validacao, obtido %d", got)
+	}
+	if len(cadeia.ObterBlocos()) != 1 {
+		t.Fatalf("cadeia deveria continuar com 1 bloco apos pre-validacao, obtido %d", len(cadeia.ObterBlocos()))
 	}
 }
 

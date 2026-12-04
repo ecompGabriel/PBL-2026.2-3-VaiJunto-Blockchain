@@ -29,7 +29,11 @@ const (
 
 // CalcularHash gera o SHA-256 deterministico do conteudo estrutural do bloco.
 func (b Bloco) CalcularHash() string {
-	txBytes, _ := json.Marshal(b.Transacoes)
+	txs := b.Transacoes
+	if txs == nil {
+		txs = []Transacao{}
+	}
+	txBytes, _ := json.Marshal(txs)
 	conteudo := fmt.Sprintf("%d|%d|%s|%s|%s",
 		b.Index,
 		b.Timestamp,

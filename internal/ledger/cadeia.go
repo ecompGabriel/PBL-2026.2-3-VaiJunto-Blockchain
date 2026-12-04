@@ -61,6 +61,16 @@ func novoEstadoVazio() Estado {
 	}
 }
 
+// ehMotoristaDoEscrow informa se a chave publica pertence a um dos motoristas dos trechos da reserva.
+func ehMotoristaDoEscrow(esc *EstadoEscrow, pubKey string) bool {
+	for _, t := range esc.Trechos {
+		if t.MotoristaPubKey == pubKey {
+			return true
+		}
+	}
+	return false
+}
+
 // aplicarTransacao valida autenticidade, nonce, duplicidade e regras de negocio antes de alterar o estado.
 func aplicarTransacao(estado *Estado, tx Transacao) error {
 	if tx.ID == "" {
@@ -156,12 +166,16 @@ func aplicarTransacao(estado *Estado, tx Transacao) error {
 		if esc.Status != EscrowTravado {
 			return fmt.Errorf("escrow %s nao esta travado (status: %s)", p.ReservaID, esc.Status)
 		}
-		if tx.Origem != esc.PassageiroPubKey {
-			return fmt.Errorf("apenas o passageiro pode cancelar o escrow %s", p.ReservaID)
+
+		ehPassageiro := tx.Origem == esc.PassageiroPubKey
+		ehMotorista := ehMotoristaDoEscrow(esc, tx.Origem)
+		if !ehPassageiro && !ehMotorista {
+			return fmt.Errorf("apenas o passageiro ou motorista participante pode cancelar o escrow %s", p.ReservaID)
 		}
 
 		tempoRestante := esc.InicioViagem - tx.Timestamp
-		if tempoRestante >= PrazoCancelamentoGratuitoSegundos {
+		// Se o cancelamento partir do motorista, o passageiro sempre recebe 100% de reembolso.
+		if ehMotorista || tempoRestante >= PrazoCancelamentoGratuitoSegundos {
 			estado.Saldos[esc.PassageiroPubKey] += esc.ValorTotal
 		} else {
 			retencaoTotal := (esc.ValorTotal * PercentualRetencaoTardio) / 100
@@ -189,8 +203,28 @@ func aplicarTransacao(estado *Estado, tx Transacao) error {
 		if p.Alvo == "" || p.ReservaID == "" {
 			return fmt.Errorf("alvo e reserva_id obrigatorios na avaliacao")
 		}
+		if tx.Origem == p.Alvo {
+			return fmt.Errorf("usuario nao pode avaliar a si mesmo")
+		}
+		if p.Categoria != "AVALIACAO" && p.Categoria != "NO_SHOW" && p.Categoria != "DENUNCIA" {
+			return fmt.Errorf("categoria de avaliacao invalida: %s", p.Categoria)
+		}
 		if p.Categoria == "AVALIACAO" && (p.Nota < 1 || p.Nota > 5) {
 			return fmt.Errorf("nota de avaliacao deve ser entre 1 e 5")
+		}
+
+		esc, existe := estado.Escrows[p.ReservaID]
+		if !existe {
+			return fmt.Errorf("reserva %s inexistente para avaliacao", p.ReservaID)
+		}
+		if p.Categoria == "AVALIACAO" && esc.Status != EscrowLiberado {
+			return fmt.Errorf("avaliacao de nota exige viagem concluida na reserva %s", p.ReservaID)
+		}
+
+		passageiroAvaliaMotorista := tx.Origem == esc.PassageiroPubKey && ehMotoristaDoEscrow(esc, p.Alvo)
+		motoristaAvaliaPassageiro := ehMotoristaDoEscrow(esc, tx.Origem) && p.Alvo == esc.PassageiroPubKey
+		if !passageiroAvaliaMotorista && !motoristaAvaliaPassageiro {
+			return fmt.Errorf("origem e alvo nao participaram juntos da reserva %s", p.ReservaID)
 		}
 
 	default:
@@ -292,30 +326,62 @@ func NovaCadeia(caminhoArquivo string) (*Cadeia, error) {
 	return c, nil
 }
 
-// AdicionarBloco valida o encadeamento e aplica todas as transacoes do bloco de forma atomica.
-func (c *Cadeia) AdicionarBloco(bloco Bloco) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+// validarBlocoSemTrava verifica o encadeamento e simula as transacoes do bloco sem alterar a cadeia.
+func (c *Cadeia) validarBlocoSemTrava(bloco Bloco) (Estado, error) {
 	ultimo := c.Blocos[len(c.Blocos)-1]
 	if bloco.Index != ultimo.Index+1 {
-		return fmt.Errorf("indice invalido: recebido %d, esperado %d", bloco.Index, ultimo.Index+1)
+		return Estado{}, fmt.Errorf("indice invalido: recebido %d, esperado %d", bloco.Index, ultimo.Index+1)
 	}
 	if bloco.HashAnt != ultimo.Hash {
-		return fmt.Errorf("hash_ant invalido no bloco %d", bloco.Index)
+		return Estado{}, fmt.Errorf("hash_ant invalido no bloco %d", bloco.Index)
 	}
 	if err := bloco.ValidarEstrutura(); err != nil {
-		return err
+		return Estado{}, err
 	}
 
 	novoEstado := clonarEstado(c.Estado)
 	for _, tx := range bloco.Transacoes {
 		if err := aplicarTransacao(&novoEstado, tx); err != nil {
-			return fmt.Errorf("transacao %s rejeitada no bloco %d: %w", tx.ID, bloco.Index, err)
+			return Estado{}, fmt.Errorf("transacao %s rejeitada no bloco %d: %w", tx.ID, bloco.Index, err)
 		}
 	}
+	return novoEstado, nil
+}
 
-	c.Blocos = append(c.Blocos, bloco)
+// ValidarTransacao simula a execucao de uma transacao contra o estado atual sem grava-la na cadeia.
+func (c *Cadeia) ValidarTransacao(tx Transacao) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	copia := clonarEstado(c.Estado)
+	return aplicarTransacao(&copia, tx)
+}
+
+// ValidarPropostaBloco verifica se um bloco candidato e valido sobre o topo atual sem efetiva-lo.
+func (c *Cadeia) ValidarPropostaBloco(bloco Bloco) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	_, err := c.validarBlocoSemTrava(bloco)
+	return err
+}
+
+// AdicionarBloco valida o encadeamento e aplica todas as transacoes do bloco de forma atomica.
+func (c *Cadeia) AdicionarBloco(bloco Bloco) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	novoEstado, err := c.validarBlocoSemTrava(bloco)
+	if err != nil {
+		return err
+	}
+
+	copiaBloco := bloco
+	copiaTxs := make([]Transacao, len(bloco.Transacoes))
+	copy(copiaTxs, bloco.Transacoes)
+	copiaBloco.Transacoes = copiaTxs
+
+	c.Blocos = append(c.Blocos, copiaBloco)
 	c.Estado = novoEstado
 	return c.salvarEmDisco()
 }
@@ -373,19 +439,30 @@ func (c *Cadeia) ObterEscrow(reservaID string) (EstadoEscrow, bool) {
 	return copia, true
 }
 
-// ObterBlocos retorna uma copia da lista de blocos da cadeia.
+// ObterBlocos retorna uma copia profunda da lista de blocos da cadeia.
 func (c *Cadeia) ObterBlocos() []Bloco {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	copia := make([]Bloco, len(c.Blocos))
-	copy(copia, c.Blocos)
+	for i, b := range c.Blocos {
+		bCopia := b
+		txs := make([]Transacao, len(b.Transacoes))
+		copy(txs, b.Transacoes)
+		bCopia.Transacoes = txs
+		copia[i] = bCopia
+	}
 	return copia
 }
 
-// UltimoBloco retorna o bloco mais recente confirmado na cadeia.
+// UltimoBloco retorna uma copia do bloco mais recente confirmado na cadeia.
 func (c *Cadeia) UltimoBloco() Bloco {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.Blocos[len(c.Blocos)-1]
+
+	ultimo := c.Blocos[len(c.Blocos)-1]
+	txs := make([]Transacao, len(ultimo.Transacoes))
+	copy(txs, ultimo.Transacoes)
+	ultimo.Transacoes = txs
+	return ultimo
 }
