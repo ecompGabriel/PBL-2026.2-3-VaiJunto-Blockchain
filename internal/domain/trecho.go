@@ -7,7 +7,10 @@ import (
 
 type Trecho struct {
 	// EmpresaID identifica a empresa detentora da carona e deste trecho no consórcio.
-	EmpresaID           string
+	EmpresaID string
+	// MotoristaID e MotoristaPubKey identificam o motorista dono do trecho para pagamento e reputacao no ledger.
+	MotoristaID     string
+	MotoristaPubKey string
 	// Ordem diferencia os trechos da mesma carona: uma rota A-B-C possui os
 	// trechos 0 (A-B) e 1 (B-C), cada qual com vagas independentes.
 	CaronaID            string

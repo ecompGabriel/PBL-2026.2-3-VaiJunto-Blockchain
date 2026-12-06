@@ -12,6 +12,7 @@ import (
 
 	"vaijunto/internal/config"
 	"vaijunto/internal/domain"
+	"vaijunto/internal/ledger"
 	"vaijunto/internal/store"
 )
 
@@ -19,12 +20,23 @@ const (
 	TimeoutFase2PC = 3 * time.Second
 )
 
+// InfoPagamentoEscrow traz os dados necessarios para travar tokens do passageiro
+// na blockchain logo apos a Fase 1 (Prepare) e antes da Fase 2 (Commit) do 2PC.
+type InfoPagamentoEscrow struct {
+	ChavesPassageiro ledger.ParChaves
+	Nonce            uint64
+	ValorTotal       int64
+	Trechos          []ledger.TrechoEscrow
+	InicioViagem     int64
+}
+
 // CoordenadorTransacao orquestra o protocolo Two-Phase Commit (2PC) para reservas multiempresa.
 type CoordenadorTransacao struct {
 	minhaEmpresaID string
 	catalogo       *store.CatalogoCaronas
 	clienteHTTP    *http.Client
 	parceiros      map[string]config.Parceiro
+	consenso       *MotorConsenso
 }
 
 // NovoCoordenadorTransacao cria uma nova instância do coordenador 2PC.
@@ -48,6 +60,11 @@ func NovoCoordenadorTransacao(
 	}
 }
 
+// ConfigurarConsenso conecta o coordenador 2PC ao motor de consenso da blockchain.
+func (c *CoordenadorTransacao) ConfigurarConsenso(consenso *MotorConsenso) {
+	c.consenso = consenso
+}
+
 // ReservarItinerario executa o Two-Phase Commit completo para confirmar todos os trechos ou nenhum.
 func (c *CoordenadorTransacao) ReservarItinerario(
 	ctx context.Context,
@@ -55,6 +72,19 @@ func (c *CoordenadorTransacao) ReservarItinerario(
 	passageiroID string,
 	quantidadeAssentos int,
 	trechos []domain.ReferenciaTrecho,
+) (*domain.Reserva, error) {
+	return c.ReservarItinerarioComEscrow(ctx, idReserva, passageiroID, quantidadeAssentos, trechos, nil)
+}
+
+// ReservarItinerarioComEscrow executa o 2PC dos assentos e, entre o Prepare e o Commit,
+// submete a transacao ESCROW_LOCK para o consenso da blockchain.
+func (c *CoordenadorTransacao) ReservarItinerarioComEscrow(
+	ctx context.Context,
+	idReserva string,
+	passageiroID string,
+	quantidadeAssentos int,
+	trechos []domain.ReferenciaTrecho,
+	infoEscrow *InfoPagamentoEscrow,
 ) (*domain.Reserva, error) {
 	if len(trechos) == 0 {
 		return nil, errors.New("itinerário não possui trechos")
@@ -103,14 +133,21 @@ func (c *CoordenadorTransacao) ReservarItinerario(
 		empresasPreparadasComSucesso = append(empresasPreparadasComSucesso, empID)
 	}
 
-	// Fase 2: Decisão (Commit ou Abort)
+	// Fase 2 (parte A): Em caso de falha no Prepare, aborta em todos os participantes
 	if falhaPrepare != nil {
-		// Em caso de recusa ou falha, executa abort/rollback dos participantes preparados
 		c.abortarEmTodas(ctx, idReserva, empresasPreparadasComSucesso)
 		return nil, fmt.Errorf("reserva distribuída abortada: %w", falhaPrepare)
 	}
 
-	// Todos os participantes aprovaram: efetiva o commit em todos os nós
+	// Etapa intermediaria (depois do Prepare e antes do Commit): trava os tokens no ledger em consenso
+	if c.consenso != nil && infoEscrow != nil {
+		if err := c.submeterEscrowLock(ctx, idReserva, infoEscrow); err != nil {
+			c.abortarEmTodas(ctx, idReserva, empresasPreparadasComSucesso)
+			return nil, fmt.Errorf("reserva abortada pela blockchain: %w", err)
+		}
+	}
+
+	// Fase 2 (parte B): Todos os participantes e o ledger aprovaram: efetiva o commit nos nós
 	for _, empID := range empresasOrdenadas {
 		if empID == c.minhaEmpresaID {
 			_, _ = c.catalogo.ConfirmarTransacao(idReserva)
@@ -126,6 +163,34 @@ func (c *CoordenadorTransacao) ReservarItinerario(
 	c.catalogo.SalvarReservaRegistrada(ultimaReserva)
 
 	return ultimaReserva, nil
+}
+
+func (c *CoordenadorTransacao) submeterEscrowLock(ctx context.Context, idReserva string, info *InfoPagamentoEscrow) error {
+	payload := ledger.PayloadEscrowLock{
+		ReservaID:    idReserva,
+		ValorTotal:   info.ValorTotal,
+		Trechos:      info.Trechos,
+		InicioViagem: info.InicioViagem,
+	}
+	payloadBytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	tx := ledger.Transacao{
+		ID:        "escrow-lock-" + idReserva,
+		Tipo:      ledger.TipoEscrowLock,
+		Origem:    info.ChavesPassageiro.ChavePublica,
+		Nonce:     info.Nonce,
+		Timestamp: time.Now().Unix(),
+		Payload:   payloadBytes,
+	}
+	if err := ledger.AssinarTransacao(&tx, info.ChavesPassageiro.ChavePrivada); err != nil {
+		return err
+	}
+
+	_, err = c.consenso.SubmeterTransacoes(ctx, []ledger.Transacao{tx})
+	return err
 }
 
 func (c *CoordenadorTransacao) abortarEmTodas(ctx context.Context, idReserva string, empresas []string) {

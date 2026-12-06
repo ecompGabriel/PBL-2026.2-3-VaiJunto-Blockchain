@@ -210,6 +210,7 @@ func NovaCarona(
 
 		trechos = append(trechos, Trecho{
 			EmpresaID:           empresaID,
+			MotoristaID:         motoristaID,
 			CaronaID:            id,
 			Ordem:               i,
 			Origem:              rota[i],

@@ -29,11 +29,20 @@ func main() {
 		return
 	}
 
+	executarMenuPassageiro(leitor, cliente)
+}
+
+func executarMenuPassageiro(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 	for {
 		fmt.Println("\nVaiJunto - Passageiro")
 		fmt.Println("1 - Buscar itinerários")
 		fmt.Println("2 - Consultar minhas reservas")
 		fmt.Println("3 - Cancelar reserva")
+		fmt.Println("4 - Consultar carteira e saldo")
+		fmt.Println("5 - Depositar créditos (tokens)")
+		fmt.Println("6 - Confirmar conclusão da viagem (liberar pagamento)")
+		fmt.Println("7 - Avaliar motorista / registrar denúncia ou ausência")
+		fmt.Println("8 - Consultar reputação de usuário")
 		fmt.Println("0 - Sair")
 
 		opcao := lerTexto(leitor, "Escolha: ")
@@ -44,6 +53,16 @@ func main() {
 			consultarReservas(cliente)
 		case "3":
 			cancelarReserva(leitor, cliente)
+		case "4":
+			consultarCarteira(cliente)
+		case "5":
+			depositarTokens(leitor, cliente)
+		case "6":
+			concluirViagem(leitor, cliente)
+		case "7":
+			registrarReputacao(leitor, cliente)
+		case "8":
+			consultarReputacao(leitor, cliente)
 		case "0":
 			fmt.Println("Até logo!")
 			return
@@ -86,7 +105,11 @@ func autenticar(leitor *bufio.Reader, cliente *clienttcp.Cliente, perfil string)
 			}
 		}
 
-		resposta, err := cliente.IniciarSessao(usuarioID, senha)
+		var sessao protocol.SessaoIniciada
+		resposta, err := cliente.Enviar("iniciar_sessao", protocol.IniciarSessao{
+			UsuarioID: usuarioID,
+			Senha:     senha,
+		}, &sessao)
 		if err != nil {
 			fmt.Println("Erro de comunicação ao entrar:", err)
 			continue
@@ -97,6 +120,10 @@ func autenticar(leitor *bufio.Reader, cliente *clienttcp.Cliente, perfil string)
 		}
 
 		fmt.Println("Sessão iniciada com sucesso.")
+		if sessao.ChavePublica != "" {
+			fmt.Printf("Chave pública: %s\n", abreviarChave(sessao.ChavePublica))
+			fmt.Printf("Saldo atual: R$ %d,%02d (%d tokens)\n", sessao.Saldo/100, sessao.Saldo%100, sessao.Saldo)
+		}
 		return true
 	}
 }
@@ -180,6 +207,13 @@ func buscarEReservar(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 		}
 
 		fmt.Printf("Reserva %s confirmada para %d assento(s).\n", reserva.ID, reserva.QuantidadeAssentos)
+		if reserva.StatusEscrow != "" {
+			fmt.Printf("Pagamento em custódia (%s): R$ %d,%02d\n",
+				reserva.StatusEscrow,
+				reserva.ValorTotalCentavos/100,
+				reserva.ValorTotalCentavos%100,
+			)
+		}
 		return
 	}
 }
@@ -203,14 +237,23 @@ func consultarReservas(cliente *clienttcp.Cliente) {
 	}
 
 	for _, reserva := range reservas {
+		infoEscrow := ""
+		if reserva.StatusEscrow != "" {
+			infoEscrow = fmt.Sprintf(" | Escrow: %s (R$ %d,%02d)",
+				reserva.StatusEscrow,
+				reserva.ValorTotalCentavos/100,
+				reserva.ValorTotalCentavos%100,
+			)
+		}
 		fmt.Printf(
-			"\nReserva %s - %s - %d assento(s)\n",
+			"\nReserva %s - %s - %d assento(s)%s\n",
 			reserva.ID,
 			reserva.Status,
 			reserva.QuantidadeAssentos,
+			infoEscrow,
 		)
 		for _, trecho := range reserva.Trechos {
-			fmt.Printf("- Carona %s, trecho %d\n", trecho.CaronaID, trecho.Ordem)
+			fmt.Printf("- [%s] Carona %s, trecho %d\n", trecho.EmpresaID, trecho.CaronaID, trecho.Ordem)
 		}
 	}
 }
@@ -230,6 +273,142 @@ func cancelarReserva(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 	fmt.Println(resposta.Mensagem)
 }
 
+func consultarCarteira(cliente *clienttcp.Cliente) {
+	var carteira protocol.CarteiraUsuario
+	resposta, err := cliente.Enviar("consultar_carteira", struct{}{}, &carteira)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Consulta de carteira recusada:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Printf("\nCarteira de %s\n", carteira.UsuarioID)
+	fmt.Printf("Chave pública: %s\n", carteira.ChavePublica)
+	fmt.Printf("Saldo disponível: R$ %d,%02d (%d tokens)\n", carteira.Saldo/100, carteira.Saldo%100, carteira.Saldo)
+	fmt.Printf("Nonce atual: %d\n", carteira.NonceAtual)
+}
+
+func depositarTokens(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	valor := int64(lerInteiroPositivo(leitor, "Valor do depósito em centavos/tokens (ex.: 5000 = R$ 50,00): "))
+	motivo := lerTextoOpcional(leitor, "Motivo (opcional, Enter para 'deposito'): ")
+
+	var carteira protocol.CarteiraUsuario
+	resposta, err := cliente.Enviar("depositar_tokens", protocol.DepositarTokens{
+		Valor:  valor,
+		Motivo: motivo,
+	}, &carteira)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Depósito recusado:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+	fmt.Printf("Novo saldo: R$ %d,%02d (%d tokens)\n", carteira.Saldo/100, carteira.Saldo%100, carteira.Saldo)
+}
+
+func concluirViagem(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	idReserva := lerTexto(leitor, "ID da reserva concluída para liberar pagamento: ")
+
+	resposta, err := cliente.Enviar("concluir_viagem", protocol.ConcluirViagem{
+		IDReserva: idReserva,
+	}, nil)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Conclusão recusada:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+}
+
+func registrarReputacao(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	idReserva := lerTexto(leitor, "ID da reserva: ")
+	fmt.Println("Tipo de registro: 1 - Avaliação (nota 1 a 5) | 2 - Ausência no embarque (NO_SHOW) | 3 - Denúncia")
+	tipoOpcao := lerTexto(leitor, "Escolha o tipo: ")
+
+	var categoria string
+	var nota int
+	switch tipoOpcao {
+	case "1":
+		categoria = "AVALIACAO"
+		nota = lerInteiroIntervalo(leitor, "Nota (1 a 5): ", 1, 5)
+	case "2":
+		categoria = "NO_SHOW"
+	case "3":
+		categoria = "DENUNCIA"
+	default:
+		fmt.Println("Tipo inválido.")
+		return
+	}
+
+	alvo := lerTextoOpcional(leitor, "ID ou chave pública do motorista (Enter se houver apenas 1 motorista na reserva): ")
+	comentario := lerTextoOpcional(leitor, "Comentário/motivo: ")
+
+	req := protocol.RegistrarReputacao{
+		IDReserva:  idReserva,
+		Categoria:  categoria,
+		Nota:       nota,
+		Comentario: comentario,
+	}
+	if len(alvo) == 64 {
+		req.AlvoPubKey = alvo
+	} else if alvo != "" {
+		req.AlvoUsuarioID = alvo
+	}
+
+	resposta, err := cliente.Enviar("registrar_reputacao", req, nil)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Registro recusado:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+}
+
+func consultarReputacao(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	alvo := lerTextoOpcional(leitor, "ID ou chave pública do usuário (Enter para consultar sua própria reputação): ")
+	req := protocol.ConsultarReputacao{}
+	if len(alvo) == 64 {
+		req.ChavePublica = alvo
+	} else if alvo != "" {
+		req.UsuarioID = alvo
+	}
+
+	var resumo protocol.ResumoReputacao
+	resposta, err := cliente.Enviar("consultar_reputacao", req, &resumo)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Consulta recusada:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Printf("\nReputação Pública (%s)\n", abreviarChave(resumo.ChavePublica))
+	fmt.Printf("Avaliações: %d | Nota média: %.2f\n", resumo.TotalAvaliacoes, resumo.MediaNotas)
+	fmt.Printf("Ausências (NO_SHOW): %d | Cancelamentos tardios: %d | Denúncias: %d\n",
+		resumo.TotalAusencias, resumo.TotalCancelamentosTardios, resumo.TotalDenuncias)
+	for _, r := range resumo.Registros {
+		fmt.Printf("- [Bloco #%d por %s] %s | Reserva: %s | Nota: %d | %s\n",
+			r.BlocoIndex, r.EmpresaPropositora, r.Categoria, r.ReservaID, r.Nota, r.Comentario)
+	}
+}
+
 func mostrarItinerarios(itinerarios []protocol.ItinerarioEncontrado) {
 	// Converte os valores internos em centavos para uma apresentação em reais.
 	for indice, itinerario := range itinerarios {
@@ -241,8 +420,17 @@ func mostrarItinerarios(itinerarios []protocol.ItinerarioEncontrado) {
 		)
 
 		for _, trecho := range itinerario.Trechos {
+			reputacaoTexto := "sem avaliações"
+			if trecho.TotalAvaliacoes > 0 {
+				reputacaoTexto = fmt.Sprintf("nota %.1f (%d aval.)", trecho.MediaNotaMotorista, trecho.TotalAvaliacoes)
+			}
+			motoristaTexto := trecho.MotoristaID
+			if motoristaTexto == "" {
+				motoristaTexto = abreviarChave(trecho.MotoristaPubKey)
+			}
 			fmt.Printf(
-				"- %s → %s - %s até %s - R$ %d,%02d - %d vaga(s)\n",
+				"- [%s] %s → %s - %s até %s - R$ %d,%02d - %d vaga(s) - Motorista: %s (%s)\n",
+				trecho.EmpresaID,
 				trecho.Origem,
 				trecho.Destino,
 				formatarHorario(trecho.HorarioSaida),
@@ -250,9 +438,18 @@ func mostrarItinerarios(itinerarios []protocol.ItinerarioEncontrado) {
 				trecho.PrecoCentavos/100,
 				trecho.PrecoCentavos%100,
 				trecho.AssentosDisponiveis,
+				motoristaTexto,
+				reputacaoTexto,
 			)
 		}
 	}
+}
+
+func abreviarChave(chave string) string {
+	if len(chave) <= 16 {
+		return chave
+	}
+	return chave[:8] + "..." + chave[len(chave)-8:]
 }
 
 func lerDataDesejada(leitor *bufio.Reader) string {
@@ -301,6 +498,16 @@ func lerInteiroPositivo(leitor *bufio.Reader, pergunta string) int {
 	}
 }
 
+func lerInteiroIntervalo(leitor *bufio.Reader, pergunta string, min, max int) int {
+	for {
+		valor := lerInteiroNaoNegativo(leitor, pergunta)
+		if valor >= min && valor <= max {
+			return valor
+		}
+		fmt.Printf("Digite um número entre %d e %d.\n", min, max)
+	}
+}
+
 func lerInteiroNaoNegativo(leitor *bufio.Reader, pergunta string) int {
 	for {
 		texto := lerTexto(leitor, pergunta)
@@ -332,4 +539,13 @@ func lerTexto(leitor *bufio.Reader, pergunta string) string {
 
 		return texto
 	}
+}
+
+func lerTextoOpcional(leitor *bufio.Reader, pergunta string) string {
+	fmt.Print(pergunta)
+	texto, err := leitor.ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(texto)
 }

@@ -47,6 +47,70 @@ services:
     networks:
       - consorcio-net
 
+  passenger-client:
+    build: .
+    container_name: passenger-client
+    entrypoint: ["/app/passenger-client"]
+    environment:
+      - VAIJUNTO_SERVER=empresa-a:3080
+    stdin_open: true
+    tty: true
+    depends_on:
+      - empresa-a
+      - empresa-b
+      - empresa-c
+    networks:
+      - consorcio-net
+    profiles:
+      - clientes
+
+  driver-client:
+    build: .
+    container_name: driver-client
+    entrypoint: ["/app/driver-client"]
+    environment:
+      - VAIJUNTO_SERVER=empresa-a:3080
+    stdin_open: true
+    tty: true
+    depends_on:
+      - empresa-a
+      - empresa-b
+      - empresa-c
+    networks:
+      - consorcio-net
+    profiles:
+      - clientes
+
+  auditor-client:
+    build: .
+    container_name: auditor-client
+    entrypoint: ["/app/auditor-client"]
+    environment:
+      - VAIJUNTO_AUDITOR_NOS=http://empresa-a:3090,http://empresa-b:3090,http://empresa-c:3090
+    stdin_open: true
+    tty: true
+    depends_on:
+      - empresa-a
+      - empresa-b
+      - empresa-c
+    networks:
+      - consorcio-net
+    profiles:
+      - clientes
+
+  simulator:
+    build: .
+    container_name: simulator
+    entrypoint: ["/app/simulator"]
+    depends_on:
+      - empresa-a
+      - empresa-b
+      - empresa-c
+    networks:
+      - consorcio-net
+    profiles:
+      - clientes
+
 networks:
   consorcio-net:
     driver: bridge

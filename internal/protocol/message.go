@@ -49,8 +49,10 @@ type IniciarSessao struct {
 }
 
 type SessaoIniciada struct {
-	UsuarioID string `json:"usuario_id"`
-	Perfil    string `json:"perfil"`
+	UsuarioID    string `json:"usuario_id"`
+	Perfil       string `json:"perfil"`
+	ChavePublica string `json:"chave_publica,omitempty"`
+	Saldo        int64  `json:"saldo,omitempty"`
 }
 
 type CriarCarona struct {
@@ -79,15 +81,19 @@ type ItinerarioEncontrado struct {
 }
 
 type TrechoEncontrado struct {
-	EmpresaID           string `json:"empresa_id"`
-	CaronaID            string `json:"carona_id"`
-	Ordem               int    `json:"ordem"`
-	Origem              string `json:"origem"`
-	Destino             string `json:"destino"`
-	PrecoCentavos       int64  `json:"preco_centavos"`
-	AssentosDisponiveis int    `json:"assentos_disponiveis"`
-	HorarioSaida        string `json:"horario_saida"`
-	HorarioChegada      string `json:"horario_chegada"`
+	EmpresaID           string  `json:"empresa_id"`
+	MotoristaID         string  `json:"motorista_id,omitempty"`
+	MotoristaPubKey     string  `json:"motorista_pub_key,omitempty"`
+	MediaNotaMotorista  float64 `json:"media_nota_motorista,omitempty"`
+	TotalAvaliacoes     int     `json:"total_avaliacoes,omitempty"`
+	CaronaID            string  `json:"carona_id"`
+	Ordem               int     `json:"ordem"`
+	Origem              string  `json:"origem"`
+	Destino             string  `json:"destino"`
+	PrecoCentavos       int64   `json:"preco_centavos"`
+	AssentosDisponiveis int     `json:"assentos_disponiveis"`
+	HorarioSaida        string  `json:"horario_saida"`
+	HorarioChegada      string  `json:"horario_chegada"`
 }
 
 type ReferenciaTrecho struct {
@@ -121,6 +127,8 @@ type Reserva struct {
 	PassageiroID       string             `json:"passageiro_id"`
 	QuantidadeAssentos int                `json:"quantidade_assentos"`
 	Status             string             `json:"status"`
+	StatusEscrow       string             `json:"status_escrow,omitempty"`
+	ValorTotalCentavos int64              `json:"valor_total_centavos,omitempty"`
 	Trechos            []ReferenciaTrecho `json:"trechos"`
 }
 
@@ -146,6 +154,82 @@ type CaronaDoMotorista struct {
 	ID        string              `json:"id"`
 	Cancelada bool                `json:"cancelada"`
 	Trechos   []TrechoDoMotorista `json:"trechos"`
+}
+
+type DepositarTokens struct {
+	Valor  int64  `json:"valor"`
+	Motivo string `json:"motivo,omitempty"`
+}
+
+type CarteiraUsuario struct {
+	UsuarioID    string `json:"usuario_id"`
+	ChavePublica string `json:"chave_publica"`
+	Saldo        int64  `json:"saldo"`
+	NonceAtual   uint64 `json:"nonce_atual"`
+}
+
+type ConcluirViagem struct {
+	IDReserva string `json:"id_reserva"`
+}
+
+type RegistrarReputacao struct {
+	IDReserva     string `json:"id_reserva"`
+	AlvoUsuarioID string `json:"alvo_usuario_id,omitempty"`
+	AlvoPubKey    string `json:"alvo_pub_key,omitempty"`
+	Categoria     string `json:"categoria"`
+	Nota          int    `json:"nota"`
+	Comentario    string `json:"comentario"`
+}
+
+type ConsultarReputacao struct {
+	UsuarioID    string `json:"usuario_id,omitempty"`
+	ChavePublica string `json:"chave_publica,omitempty"`
+}
+
+type OcorrenciaReputacao struct {
+	TransacaoID        string `json:"transacao_id"`
+	BlocoIndex         int64  `json:"bloco_index"`
+	EmpresaPropositora string `json:"empresa_propositora"`
+	Categoria          string `json:"categoria"`
+	AutorPubKey        string `json:"autor_pub_key"`
+	AlvoPubKey         string `json:"alvo_pub_key"`
+	ReservaID          string `json:"reserva_id"`
+	Nota               int    `json:"nota"`
+	Comentario         string `json:"comentario"`
+	Timestamp          int64  `json:"timestamp"`
+}
+
+type ResumoReputacao struct {
+	UsuarioID                 string                `json:"usuario_id,omitempty"`
+	ChavePublica              string                `json:"chave_publica"`
+	TotalAvaliacoes           int                   `json:"total_avaliacoes"`
+	MediaNotas                float64               `json:"media_notas"`
+	TotalAusencias            int                   `json:"total_ausencias"`
+	TotalCancelamentosTardios int                   `json:"total_cancelamentos_tardios"`
+	TotalDenuncias            int                   `json:"total_denuncias"`
+	Registros                 []OcorrenciaReputacao `json:"registros"`
+}
+
+type AuditarLedger struct {
+	ReservaID    string `json:"reserva_id,omitempty"`
+	UsuarioID    string `json:"usuario_id,omitempty"`
+	ChavePublica string `json:"chave_publica,omitempty"`
+}
+
+type RelatorioAuditoria struct {
+	EmpresaID          string                `json:"empresa_id"`
+	Altura             int64                 `json:"altura"`
+	UltimoHash         string                `json:"ultimo_hash"`
+	TotalTransacoes    int                   `json:"total_transacoes"`
+	CadeiaIntegra      bool                  `json:"cadeia_integra"`
+	QuorumAtivo        int                   `json:"quorum_ativo"`
+	QuorumNecessario   int                   `json:"quorum_necessario"`
+	ModoSomenteLeitura bool                  `json:"modo_somente_leitura"`
+	EscrowStatus       string                `json:"escrow_status,omitempty"`
+	EscrowValorTotal   int64                 `json:"escrow_valor_total,omitempty"`
+	EscrowPassageiro   string                `json:"escrow_passageiro,omitempty"`
+	SaldoUsuario       int64                 `json:"saldo_usuario,omitempty"`
+	Ocorrencias        []OcorrenciaReputacao `json:"ocorrencias,omitempty"`
 }
 
 func DecodificarEstrito(dados []byte, destino any) error {

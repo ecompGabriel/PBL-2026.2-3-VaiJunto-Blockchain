@@ -9,6 +9,8 @@ import (
 // TrechoDTO é o formato de dados que trafega na rede HTTP entre as empresas do consórcio.
 type TrechoDTO struct {
 	EmpresaID           string `json:"empresa_id"`
+	MotoristaID         string `json:"motorista_id,omitempty"`
+	MotoristaPubKey     string `json:"motorista_pub_key,omitempty"`
 	CaronaID            string `json:"carona_id"`
 	Ordem               int    `json:"ordem"`
 	Origem              string `json:"origem"`
@@ -46,6 +48,8 @@ type RespostaTransacao struct {
 func ConverterParaDTO(t domain.Trecho) TrechoDTO {
 	return TrechoDTO{
 		EmpresaID:           t.EmpresaID,
+		MotoristaID:         t.MotoristaID,
+		MotoristaPubKey:     t.MotoristaPubKey,
 		CaronaID:            t.CaronaID,
 		Ordem:               t.Ordem,
 		Origem:              t.Origem,
@@ -73,6 +77,8 @@ func ConverterDTOParaTrecho(dto TrechoDTO) (domain.Trecho, error) {
 
 	return domain.Trecho{
 		EmpresaID:           dto.EmpresaID,
+		MotoristaID:         dto.MotoristaID,
+		MotoristaPubKey:     dto.MotoristaPubKey,
 		CaronaID:            dto.CaronaID,
 		Ordem:               dto.Ordem,
 		Origem:              dto.Origem,

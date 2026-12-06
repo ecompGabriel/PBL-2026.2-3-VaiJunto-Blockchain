@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"vaijunto/internal/auth"
 	"vaijunto/internal/domain"
+	"vaijunto/internal/ledger"
 	"vaijunto/internal/store"
 )
 
@@ -14,6 +16,8 @@ import (
 type ServidorConsorcio struct {
 	empresaID string
 	catalogo  *store.CatalogoCaronas
+	consenso  *MotorConsenso
+	usuarios  *auth.GerenciadorUsuarios
 	roteador  *http.ServeMux
 }
 
@@ -30,6 +34,12 @@ func NovoServidor(empresaID string, catalogo *store.CatalogoCaronas) *ServidorCo
 	return servidor
 }
 
+// ConfigurarLedger associa o motor de consenso e o gerenciador de usuarios ao servidor REST.
+func (s *ServidorConsorcio) ConfigurarLedger(consenso *MotorConsenso, usuarios *auth.GerenciadorUsuarios) {
+	s.consenso = consenso
+	s.usuarios = usuarios
+}
+
 // Handler devolve o manipulador HTTP pronto para ser usado por um http.Server.
 func (s *ServidorConsorcio) Handler() http.Handler {
 	return s.roteador
@@ -43,6 +53,14 @@ func (s *ServidorConsorcio) registrarRotas() {
 	// Endpoints da transação 2PC
 	s.roteador.HandleFunc("/api/v1/transacoes/preparar", s.tratarPreparar)
 	s.roteador.HandleFunc("/api/v1/transacoes/", s.tratarTransacaoAcao)
+
+	// Endpoints do consenso e consulta publica da blockchain
+	s.roteador.HandleFunc("/api/v1/ledger/status", s.tratarLedgerStatus)
+	s.roteador.HandleFunc("/api/v1/ledger/blocos", s.tratarLedgerBlocos)
+	s.roteador.HandleFunc("/api/v1/ledger/propor", s.tratarLedgerPropor)
+	s.roteador.HandleFunc("/api/v1/ledger/confirmar", s.tratarLedgerConfirmar)
+	s.roteador.HandleFunc("/api/v1/ledger/abortar", s.tratarLedgerAbortar)
+	s.roteador.HandleFunc("/api/v1/ledger/reputacao", s.tratarLedgerReputacao)
 }
 
 // tratarListarTrechos responde ao GET /api/v1/trechos com todos os trechos locais ativos.
@@ -55,7 +73,18 @@ func (s *ServidorConsorcio) tratarListarTrechos(w http.ResponseWriter, r *http.R
 	trechosLocais := s.catalogo.ListarTrechos()
 	dtos := make([]TrechoDTO, 0, len(trechosLocais))
 	for _, t := range trechosLocais {
-		dtos = append(dtos, ConverterParaDTO(t))
+		dto := ConverterParaDTO(t)
+		if dto.MotoristaID == "" {
+			if carona, ok := s.catalogo.BuscarPorID(t.CaronaID); ok {
+				dto.MotoristaID = carona.MotoristaID()
+			}
+		}
+		if dto.MotoristaPubKey == "" && s.usuarios != nil && dto.MotoristaID != "" {
+			if pub, err := s.usuarios.ObterChavePublica(dto.MotoristaID); err == nil {
+				dto.MotoristaPubKey = pub
+			}
+		}
+		dtos = append(dtos, dto)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -142,4 +171,176 @@ func (s *ServidorConsorcio) tratarTransacaoAcao(w http.ResponseWriter, r *http.R
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *ServidorConsorcio) tratarLedgerStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.consenso == nil {
+		http.Error(w, "ledger não configurado neste nó", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(s.consenso.StatusLocal())
+}
+
+func (s *ServidorConsorcio) tratarLedgerBlocos(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.consenso == nil || s.consenso.cadeia == nil {
+		http.Error(w, "ledger não configurado neste nó", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(s.consenso.cadeia.ObterBlocos())
+}
+
+func (s *ServidorConsorcio) tratarLedgerPropor(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.consenso == nil {
+		http.Error(w, "ledger não configurado neste nó", http.StatusServiceUnavailable)
+		return
+	}
+
+	var req PropostaBlocoRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(VotoBlocoResponse{
+			EmpresaID: s.empresaID,
+			Aprovado:  false,
+			Motivo:    "payload de proposta inválido",
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	statusLocal := s.consenso.StatusLocal()
+	if err := s.consenso.ReceberPropostaBloco(req.Bloco); err != nil {
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(VotoBlocoResponse{
+			EmpresaID:   s.empresaID,
+			Aprovado:    false,
+			Motivo:      err.Error(),
+			AlturaAtual: statusLocal.Altura,
+		})
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(VotoBlocoResponse{
+		EmpresaID:   s.empresaID,
+		Aprovado:    true,
+		AlturaAtual: statusLocal.Altura,
+	})
+}
+
+func (s *ServidorConsorcio) tratarLedgerConfirmar(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.consenso == nil {
+		http.Error(w, "ledger não configurado neste nó", http.StatusServiceUnavailable)
+		return
+	}
+
+	var req ConfirmacaoBlocoRequest
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: false, Mensagem: "payload inválido"})
+		return
+	}
+
+	if err := s.consenso.ReceberConfirmacaoBloco(req); err != nil {
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: false, Mensagem: err.Error()})
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: true, Mensagem: "bloco confirmado no ledger"})
+}
+
+func (s *ServidorConsorcio) tratarLedgerAbortar(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.consenso == nil {
+		http.Error(w, "ledger não configurado neste nó", http.StatusServiceUnavailable)
+		return
+	}
+
+	var req ConfirmacaoBlocoRequest
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: false, Mensagem: "payload inválido"})
+		return
+	}
+
+	s.consenso.ReceberAbortBloco(req.HashBloco)
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: true, Mensagem: "proposta abortada"})
+}
+
+func (s *ServidorConsorcio) tratarLedgerReputacao(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.consenso == nil || s.consenso.cadeia == nil {
+		http.Error(w, "ledger não configurado neste nó", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	pubKey := strings.TrimSpace(r.URL.Query().Get("pub_key"))
+	reservaID := strings.TrimSpace(r.URL.Query().Get("reserva_id"))
+
+	if pubKey != "" {
+		resumo, err := ledger.ConsultarReputacao(s.consenso.cadeia, pubKey)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: false, Mensagem: err.Error()})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(resumo)
+		return
+	}
+
+	if reservaID != "" {
+		registros, err := ledger.ConsultarReputacaoPorReserva(s.consenso.cadeia, reservaID)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: false, Mensagem: err.Error()})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(registros)
+		return
+	}
+
+	registros, err := ledger.ListarRegistrosReputacao(s.consenso.cadeia)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(RespostaTransacao{Sucesso: false, Mensagem: err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(registros)
 }
