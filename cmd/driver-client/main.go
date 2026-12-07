@@ -38,8 +38,10 @@ func executarMenuMotorista(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 		fmt.Println("2 - Consultar caronas e passageiros")
 		fmt.Println("3 - Cancelar carona")
 		fmt.Println("4 - Consultar carteira e saldo")
-		fmt.Println("5 - Avaliar passageiro / registrar ausência ou denúncia")
-		fmt.Println("6 - Consultar reputação de usuário")
+		fmt.Println("5 - Depositar reais")
+		fmt.Println("6 - Sacar reais")
+		fmt.Println("7 - Avaliar passageiro / registrar ausência ou denúncia")
+		fmt.Println("8 - Consultar reputação de usuário")
 		fmt.Println("0 - Sair")
 
 		opcao := lerTexto(leitor, "Escolha: ")
@@ -53,8 +55,12 @@ func executarMenuMotorista(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 		case "4":
 			consultarCarteira(cliente)
 		case "5":
-			registrarReputacao(leitor, cliente)
+			depositarTokens(leitor, cliente)
 		case "6":
+			sacarTokens(leitor, cliente)
+		case "7":
+			registrarReputacao(leitor, cliente)
+		case "8":
 			consultarReputacao(leitor, cliente)
 		case "0":
 			fmt.Println("Até logo!")
@@ -232,8 +238,73 @@ func consultarCarteira(cliente *clienttcp.Cliente) {
 
 	fmt.Printf("\nCarteira de %s\n", carteira.UsuarioID)
 	fmt.Printf("Chave pública: %s\n", carteira.ChavePublica)
-	fmt.Printf("Saldo disponível: R$ %d,%02d (%d tokens)\n", carteira.Saldo/100, carteira.Saldo%100, carteira.Saldo)
+	fmt.Printf("Saldo disponível: R$ %d,00 (%d reais)\n", carteira.Saldo, carteira.Saldo)
 	fmt.Printf("Nonce atual: %d\n", carteira.NonceAtual)
+}
+
+func depositarTokens(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	valor := lerValorEmReais(leitor, "Valor do depósito em reais (ex.: 50): ")
+	motivo := lerTextoOpcional(leitor, "Motivo (opcional, Enter para 'deposito'): ")
+
+	var carteira protocol.CarteiraUsuario
+	resposta, err := cliente.Enviar("depositar_tokens", protocol.DepositarTokens{
+		Valor:  valor,
+		Motivo: motivo,
+	}, &carteira)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Depósito recusado:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+	fmt.Printf("Novo saldo: R$ %d,00 (%d reais)\n", carteira.Saldo, carteira.Saldo)
+}
+
+func sacarTokens(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	valor := lerValorEmReais(leitor, "Valor do saque em reais (ex.: 20): ")
+	motivo := lerTextoOpcional(leitor, "Motivo (opcional, Enter para 'saque'): ")
+
+	var carteira protocol.CarteiraUsuario
+	resposta, err := cliente.Enviar("sacar_tokens", protocol.SacarTokens{
+		Valor:  valor,
+		Motivo: motivo,
+	}, &carteira)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Saque recusado:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+	fmt.Printf("Novo saldo: R$ %d,00 (%d reais)\n", carteira.Saldo, carteira.Saldo)
+}
+
+func lerValorEmReais(leitor *bufio.Reader, pergunta string) int64 {
+	for {
+		texto := strings.ReplaceAll(lerTexto(leitor, pergunta), ",", ".")
+		partes := strings.Split(texto, ".")
+		if len(partes) > 2 || partes[0] == "" {
+			fmt.Println("Informe um valor válido em reais (ex.: 50 ou 50,00).")
+			continue
+		}
+		if len(partes) == 2 && partes[1] != "0" && partes[1] != "00" {
+			fmt.Println("O token da carteira opera em reais inteiros (ex.: 50 ou 50,00).")
+			continue
+		}
+		valor, err := strconv.ParseInt(partes[0], 10, 64)
+		if err != nil || valor <= 0 {
+			fmt.Println("Digite um valor em reais maior que zero.")
+			continue
+		}
+		return valor
+	}
 }
 
 func registrarReputacao(leitor *bufio.Reader, cliente *clienttcp.Cliente) {

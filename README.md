@@ -3,7 +3,7 @@
 Relatório técnico e documentação de produto da disciplina **TEC502 (Concorrência e Conectividade)** — Universidade Estadual de Feira de Santana (UEFS).  
 **Autores:** Gabriel Oliveira de Freitas e Arthur de Andrade Souza
 
-Evolução da arquitetura distribuída do Problema 2 para um sistema com **livro-razão distribuído (*blockchain* permissionada de consórcio)**, garantindo pagamentos atômicos multiempresa via *escrow*, emissão e posse criptográfica de créditos digitais (*tokens*), prevenção de gasto duplo, aplicação automática de regras de cancelamento na rede, reputação pública imutável vinculada ao usuário e auditoria independente sem servidor central.
+Evolução da arquitetura distribuída do Problema 2 para um sistema com **livro-razão distribuído (*blockchain* permissionada de consórcio)**, garantindo pagamentos atômicos multiempresa via *escrow*, moeda digital em **reais** (com depósito e saque *on-chain*), prevenção de gasto duplo, aplicação automática de regras de cancelamento na rede, reputação pública imutável vinculada ao usuário e auditoria independente sem servidor central.
 
 ---
 
@@ -104,7 +104,7 @@ flowchart LR
 No artigo original do Bitcoin (*"Bitcoin: A Peer-to-Peer Electronic Cash System"*, Satoshi Nakamoto, 2008), a autenticidade das moedas e a ordem imutável das transações apoiam-se em dois diagramas fundamentais: a **Cadeia de Assinaturas Digitais** (Figura 2) e o **Encadeamento de Blocos por Hash / Servidor de Timestamp** (Figura 3). Abaixo estão os diagramas equivalentes da arquitetura do VaiJunto:
 
 ### 4.1 Cadeia de Assinaturas Digitais por Transação (Similar à Fig. 2 de Nakamoto)
-Em vez de encadear UTXOs anônimos, o VaiJunto utiliza o **modelo de contas identificadas por chave pública Ed25519 + Nonce sequencial**. Cada operação (crédito, bloqueio em *escrow*, liberação, cancelamento ou avaliação) é serializada de forma determinística (`DadosParaAssinar()`), assinada com a chave privada do autor e verificada pelos validadores com a chave pública (`Origem`):
+Em vez de encadear UTXOs anônimos, o VaiJunto utiliza o **modelo de contas identificadas por chave pública Ed25519 + Nonce sequencial**. Cada operação (depósito em reais, saque em reais, bloqueio em *escrow*, liberação, cancelamento ou avaliação) é serializada de forma determinística (`DadosParaAssinar()`), assinada com a chave privada do autor e verificada pelos validadores com a chave pública (`Origem`):
 
 ```text
 +-------------------------------------------------------------------------+
@@ -130,9 +130,10 @@ Em vez de encadear UTXOs anônimos, o VaiJunto utiliza o **modelo de contas iden
 
 ```mermaid
 flowchart LR
-    T1["TX #1 (Nonce 1)\nCREDITO: +5000 tokens\nAssinada c/ PrivKey(User)"] -->|"Atualiza Saldo + Nonce=1"| T2["TX #2 (Nonce 2)\nESCROW_LOCK: -4000 tokens\nAssinada c/ PrivKey(User)"]
-    T2 -->|"Reserva Concluída (Nonce=3)"| T3["TX #3 (Nonce 3)\nESCROW_RELEASE\nPaga Motorista A (+1500) e B (+2500)"]
+    T1["TX #1 (Nonce 1)\nCREDITO: +50 reais\nAssinada c/ PrivKey(User)"] -->|"Atualiza Saldo + Nonce=1"| T2["TX #2 (Nonce 2)\nESCROW_LOCK: -40 reais\nAssinada c/ PrivKey(User)"]
+    T2 -->|"Reserva Concluída (Nonce=3)"| T3["TX #3 (Nonce 3)\nESCROW_RELEASE\nPaga Motorista A (+15) e B (+25)"]
     T3 -->|"Prova de Participação"| T4["TX #4 (Nonce 4)\nAVALIACAO (Nota 5)\nAssinada c/ PrivKey(User)"]
+    T3 -->|"Resgate em Conta"| T5["TX Motorista A (Nonce 1)\nSAQUE: -5 reais\nAssinada c/ PrivKey(MotA)"]
 ```
 
 ### 4.2 Encadeamento Criptográfico de Blocos (Similar à Fig. 3 de Nakamoto)
@@ -211,16 +212,17 @@ Quando um servidor volta após uma queda ou antes de propor um novo bloco, `Sinc
 
 ## 6. Moeda Digital, Gasto Duplo, Escrow Atômico e Cancelamentos
 
-### 6.1 Emissão da Moeda Digital (*Token*) e Prevenção de Gasto Duplo
-- **Unidade monetária:** cada *token* representa **1 centavo de Real** (`100 tokens = R$ 1,00`), mantendo compatibilidade direta com os preços em `PrecoCentavos`.
-- **Emissão como depósito assinado (`TipoCredito`):** passageiros podem emitir créditos em sua carteira via operação TCP `depositar_tokens` (equivalente a um depósito de saldo inicial/recarga). A transação é assinada com a chave privada Ed25519 do usuário e só entra no saldo após aprovação em bloco pelo consenso.
+### 6.1 Moeda Digital em Reais (Depósito e Saque) e Prevenção de Gasto Duplo
+- **Unidade monetária (Token = Reais):** a moeda nativa da blockchain é o **Real (`1 real = R$ 1,00`)**, com valores convertidos automaticamente dos trechos em reais na abertura do *escrow*.
+- **Depósito assinado (`TipoCredito` / `depositar_tokens` ou `depositar_reais`):** passageiros e motoristas podem depositar reais em sua carteira pelo terminal TCP. A transação é assinada com a chave privada Ed25519 do usuário e só entra no saldo após aprovação em bloco pelo consenso.
+- **Saque assinado (`TipoSaque` / `sacar_tokens` ou `sacar_reais`):** passageiros e motoristas podem sacar reais disponíveis da carteira. A rede valida a assinatura Ed25519 do titular e exige `Saldos[Origem] >= Valor` antes de debitar o valor em bloco.
 - **Modelo Baseado em Contas + Nonce contra Gasto Duplo:**
   - `Cadeia.Estado` mantém `Saldos[pubKey]`, `Nonces[pubKey]` e `TXsProcessadas[tx.ID]`;
   - Toda transação exige **ID inédito** (impede duplicação idêntica) e **`Nonce > ultimoNonce` da chave de origem** (impede *replay attack* e ordena sequencialmente os gastos daquela conta);
-  - Como os blocos são validados e aplicados sequencialmente sobre `Cadeia`, duas transações tentando gastar o mesmo saldo simultaneamente não passam juntas na validação: a primeira reduz `Saldos[pubKey]`, e a segunda falha imediatamente com erro de saldo insuficiente ou nonce repetido.
+  - Como os blocos são validados e aplicados sequencialmente sobre `Cadeia`, duas transações tentando gastar (ou sacar) o mesmo saldo simultaneamente não passam juntas na validação: a primeira reduz `Saldos[pubKey]`, e a segunda falha imediatamente com erro de saldo insuficiente ou nonce repetido.
 
 ### 6.2 Integração 2PC + Blockchain (Pagamento Atômico do Itinerário)
-Um dos pontos mais sensíveis da arquitetura é garantir que **nenhum assento fique reservado sem pagamento, e nenhum token fique preso se faltar vaga em alguma empresa**. Por isso, a gravação de `ESCROW_LOCK` na blockchain acontece **exatamente depois da Fase 1 (*Prepare*) e antes da Fase 2 (*Commit*)** do 2PC em `CoordenadorTransacao.ReservarItinerarioComEscrow`:
+Um dos pontos mais sensíveis da arquitetura é garantir que **nenhum assento fique reservado sem pagamento, e nenhum valor em reais fique preso se faltar vaga em alguma empresa**. Por isso, a gravação de `ESCROW_LOCK` na blockchain acontece **exatamente depois da Fase 1 (*Prepare*) e antes da Fase 2 (*Commit*)** do 2PC em `CoordenadorTransacao.ReservarItinerarioComEscrow`:
 
 ```mermaid
 sequenceDiagram
@@ -317,9 +319,9 @@ Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem prec
 | Pacote / Arquivo | Responsabilidade no Projeto |
 | :--- | :--- |
 | [`internal/ledger/assinatura.go`](internal/ledger/assinatura.go) | Geração de pares Ed25519, assinatura e verificação de bytes e transações. |
-| [`internal/ledger/transacao.go`](internal/ledger/transacao.go) | Definição de `Transacao` e dos payloads (`PayloadCredito`, `PayloadEscrowLock`, `PayloadEscrowRelease`, `PayloadCancelamento`, `PayloadAvaliacao`) com compactação JSON determinística (`DadosParaAssinar`). |
+| [`internal/ledger/transacao.go`](internal/ledger/transacao.go) | Definição de `Transacao` e dos payloads (`PayloadCredito`, `PayloadSaque`, `PayloadEscrowLock`, `PayloadEscrowRelease`, `PayloadCancelamento`, `PayloadAvaliacao`) com compactação JSON determinística (`DadosParaAssinar`). |
 | [`internal/ledger/bloco.go`](internal/ledger/bloco.go) | Estrutura `Bloco`, criação do Bloco Inicial determinístico (`NovoBlocoInicial`), cálculo SHA-256 (`CalcularHash`) e validação de encadeamento (`ValidarCadeia`). |
-| [`internal/ledger/cadeia.go`](internal/ledger/cadeia.go) | Máquina de estados determinística (`Estado`: saldos, nonces, IDs processados e escrows), persistência JSON em disco, pre-validação (`ValidarPropostaBloco`) e adoção de cadeia mais longa (`SubstituirCadeia`). |
+| [`internal/ledger/cadeia.go`](internal/ledger/cadeia.go) | Máquina de estados determinística (`Estado`: saldos em reais, nonces, IDs processados e escrows), persistência JSON em disco, pre-validação (`ValidarPropostaBloco`) e adoção de cadeia mais longa (`SubstituirCadeia`). |
 | [`internal/ledger/reputacao.go`](internal/ledger/reputacao.go) | Construção e validação anti-duplicidade de transações de reputação (`NovaTransacaoReputacao`, `ValidarAvaliacaoNaCadeia`) e extração/sumarização do histórico público direto dos blocos (`ConsultarReputacao`, `ConsultarReputacaoPorReserva`). |
 | [`internal/consorcio/consenso.go`](internal/consorcio/consenso.go) | [`MotorConsenso`](internal/consorcio/consenso.go): votação de blocos em duas fases, cálculo de quórum de maioria, modo somente leitura (`ErrQuorumInsuficiente`), verificação local/remota anti-adulteração e ressincronização pós-queda (`SincronizarComRede`). |
 | [`internal/consorcio/servidor.go`](internal/consorcio/servidor.go) | API REST das empresas: busca de trechos com chaves dos motoristas (`/api/v1/trechos`), 2PC (`/api/v1/transacoes/*`) e consenso/auditoria (`/api/v1/ledger/status`, `blocos`, `propor`, `confirmar`, `abortar`, `reputacao`). |
@@ -329,18 +331,18 @@ Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem prec
 | [`internal/search/itinerarios.go`](internal/search/itinerarios.go) | Algoritmo DFS com *backtracking* combinando trechos locais e remotos respeitando conexão mínima de 30 minutos. |
 | [`internal/domain/`](internal/domain/) | Entidades `Carona`, `Trecho`, `Reserva` e `Itinerario`. |
 | [`internal/auth/usuarios.go`](internal/auth/usuarios.go) | Cadastro e autenticação local (salt + SHA-256) e geração/persistência do par de chaves Ed25519 de cada usuário. |
-| [`internal/protocol/message.go`](internal/protocol/message.go) e [`internal/clienttcp/client.go`](internal/clienttcp/client.go) | Mensagens JSON estritas do protocolo TCP (`depositar_tokens`, `consultar_carteira`, `concluir_viagem`, `registrar_reputacao`, `consultar_reputacao`, `auditar_ledger`) e cliente TCP compartilhado. |
+| [`internal/protocol/message.go`](internal/protocol/message.go) e [`internal/clienttcp/client.go`](internal/clienttcp/client.go) | Mensagens JSON estritas do protocolo TCP (`depositar_tokens`/`depositar_reais`, `sacar_tokens`/`sacar_reais`, `consultar_carteira`, `concluir_viagem`, `registrar_reputacao`, `consultar_reputacao`, `auditar_ledger`) e cliente TCP compartilhado. |
 | [`internal/config/config.go`](internal/config/config.go) | Leitura e validação de `VAIJUNTO_EMPRESA_ID`, portas e lista de parceiros do consórcio. |
 | [`cmd/server/main.go`](cmd/server/main.go) | Servidor Dual-Stack de cada empresa integrando catálogo, usuários, 2PC, consenso e blockchain, com recuperação automática caso o arquivo de ledger local tenha sido corrompido. |
-| [`cmd/passenger-client/main.go`](cmd/passenger-client/main.go) | Terminal do passageiro: busca (exibindo nota média dos motoristas), reserva com *escrow*, carteira/depósito, conclusão de viagem, avaliações/denúncias e consulta de reputação. |
-| [`cmd/driver-client/main.go`](cmd/driver-client/main.go) | Terminal do motorista: publicação, consulta e cancelamento de caronas, consulta de carteira/saldo e registro/consulta de reputação (avaliações, `NO_SHOW` e denúncias). |
+| [`cmd/passenger-client/main.go`](cmd/passenger-client/main.go) | Terminal do passageiro: busca (exibindo nota média dos motoristas), reserva com *escrow*, carteira com depósito e saque em reais, conclusão de viagem, avaliações/denúncias e consulta de reputação. |
+| [`cmd/driver-client/main.go`](cmd/driver-client/main.go) | Terminal do motorista: publicação, consulta e cancelamento de caronas, consulta de carteira, depósito e saque em reais, e registro/consulta de reputação (avaliações, `NO_SHOW` e denúncias). |
 | [`cmd/auditor-client/main.go`](cmd/auditor-client/main.go) | Ferramenta independente de auditoria (via menu interativo ou flags CLI `-resumo`, `-reserva`, `-chave`). |
-| [`cmd/simulator/main.go`](cmd/simulator/main.go) | Simulador autônomo de carga concorrente integrando 2PC, consenso, *escrow*, conservação de tokens e recuperação pós-falha entre 3 empresas. |
+| [`cmd/simulator/main.go`](cmd/simulator/main.go) | Simulador autônomo de carga concorrente integrando 2PC, consenso, *escrow*, conservação de reais e recuperação pós-falha entre 3 empresas. |
 | [`docs/Blockchain.md`](docs/Blockchain.md), [`docs/api_rest.md`](docs/api_rest.md) e [`docs/protocolo.md`](docs/protocolo.md) | Especificações técnicas completas da blockchain/consenso, contratos REST interempresas e protocolo TCP cliente-servidor. |
 
 ### 9.2 Gráficos de Funcionamento e Resultados do Simulador
 
-Em execução real do simulador autônomo (`go run ./cmd/simulator -passageiros 30`), **30 passageiros concorrentes** (cada um com 2.500 tokens depositados em lote no Bloco 1, totalizando **75.000 tokens emitidos**) disputam simultaneamente as **5 vagas** de um itinerário multiempresa (`Cidade1 -> Cidade2` pela Empresa A por 1.000 tokens + `Cidade2 -> Cidade3` pela Empresa B por 1.500 tokens), concluem as viagens e avaliam o motorista:
+Em execução real do simulador autônomo (`go run ./cmd/simulator -passageiros 30`), **30 passageiros concorrentes** (cada um com 25 reais depositados em lote no Bloco 1, totalizando **750 reais emitidos**) disputam simultaneamente as **5 vagas** de um itinerário multiempresa (`Cidade1 -> Cidade2` pela Empresa A por 10 reais + `Cidade2 -> Cidade3` pela Empresa B por 15 reais), concluem as viagens e avaliam o motorista:
 
 ```text
 ==================================================
@@ -351,21 +353,21 @@ Total de Reservas Tentadas: 30
 Reservas Confirmadas (2PC + Escrow): 5
 Reservas Abortadas / Sem Vagas: 25
 Altura Final da Blockchain: 12 blocos
-Repasse Motorista A (Empresa A): 5000 tokens (R$ 50,00)
-Repasse Motorista B (Empresa B): 7500 tokens (R$ 75,00)
-Conservação Exata de Tokens: true
+Repasse Motorista A (Empresa A): 50 reais (R$ 50,00)
+Repasse Motorista B (Empresa B): 75 reais (R$ 75,00)
+Conservação Exata de Reais: true
 Consistência das 3 Cadeias do Consórcio: true
-Tempo de Execução: 413.65879ms
+Tempo de Execução: 374.018365ms
 ==================================================
 ```
 
-#### Distribuição de Tokens após Conclusão das 5 Viagens (Conservação de 75.000 Tokens)
+#### Distribuição de Reais após Conclusão das 5 Viagens (Conservação de 750 Reais)
 ```mermaid
 xychart-beta
-    title "Conservacao Exata de 75000 Tokens na Blockchain"
+    title "Conservacao Exata de 750 Reais na Blockchain"
     x-axis ["Emitido Total", "Saldo Passageiros", "Motorista A (Emp A)", "Motorista B (Emp B)"]
-    y-axis "Tokens (centavos)" 0 --> 80000
-    bar [75000, 62500, 5000, 7500]
+    y-axis "Reais (R$)" 0 --> 800
+    bar [750, 625, 50, 75]
 ```
 
 #### Comportamento de Disponibilidade e Concorrência (30 Requisições Simultâneas vs. Quórum)
@@ -377,7 +379,7 @@ xychart-beta
     bar [30, 5, 25]
 ```
 
-| Cenário de Nós Ativos no Consórcio | Quórum Necessário | Operações de Leitura (Saldo, Blocos, Reputação) | Operações de Escrita (Depósito, Escrow, Avaliação) | Comportamento da Rede |
+| Cenário de Nós Ativos no Consórcio | Quórum Necessário | Operações de Leitura (Saldo, Blocos, Reputação) | Operações de Escrita (Depósito, Saque, Escrow, Avaliação) | Comportamento da Rede |
 | :---: | :---: | :---: | :---: | :--- |
 | **3 de 3 servidores ativos** | `2` | Permitidas | Permitidas (`3/3`) | Operação normal com replicação total em tempo real. |
 | **2 de 3 servidores ativos (1 queda)** | `2` | Permitidas | Permitidas (`2/3`) | Tolerância a falha de 1 nó; quando o 3º retorna, ressincroniza pela cadeia íntegra de maior volume. |
@@ -490,12 +492,12 @@ go vet ./...
 ```
 
 Cobertura dos principais cenários críticos do sistema:
-- **Gasto duplo e replay (`internal/ledger/cadeia_test.go`):** `TestRejeitaReplaySaldoInsuficienteEAvaliacao`
+- **Gasto duplo, saque e replay (`internal/ledger/cadeia_test.go`):** `TestRejeitaReplaySaldoInsuficienteEAvaliacao`, `TestSaqueValidoEInsuficiente`
 - **Pagamento atômico multiempresa e cancelamentos 100% vs. 80%/20% (`internal/ledger/cadeia_test.go` e `cmd/server/main_test.go`):** `TestCreditoEEscrowReleaseMultiTrecho`, `TestCancelamentoGratuitoETardio`, `TestFluxoCompletoTCPComBlockchainEscrowEReputacao`, `TestCancelamentoTCPAplicaRegraNaBlockchain`
 - **Consenso, falha de nós, modo somente leitura e ressincronização (`internal/consorcio/consenso_test.go`):** `TestConsenso3ServidoresEQuorum2De3`, `TestToleranciaAFalha1NoEModoSomenteLeituraCom1De3`, `TestSincronizacaoPosQuedaMaiorVolume`, `Test2PCComEscrowEntrePrepareECommitERollbackSeSemSaldo`
 - **Adulteração de histórico e rejeição automática (`internal/ledger/bloco_test.go`, `internal/consorcio/consenso_test.go` e `cmd/auditor-client/main_test.go`):** `TestValidarCadeiaDetectaAdulteracao`, `TestRejeicaoAutomaticaDeHistoricoAdulterado`, `TestAuditarRedeDetectaNoAdulteradoENoOffline`
 - **Reputação entre empresas e anti-duplicidade (`internal/ledger/reputacao_test.go`):** `TestConsultarReputacaoEHistoricoEntreEmpresas`, `TestValidarAvaliacaoNaCadeiaEBloqueioDuplicidade`, `TestCancelamentoTardioContabilizadoNaReputacao`
-- **Simulação sob carga concorrente, conservação de tokens e recuperação (`cmd/simulator/main_test.go`):** `TestSimuladorComprovandoAusenciaDeOverbookingESaldoExato`, `TestSimuladorComInjecaoDeFalhasERecuperacaoBlockchain`
+- **Simulação sob carga concorrente, conservação de reais e recuperação (`cmd/simulator/main_test.go`):** `TestSimuladorComprovandoAusenciaDeOverbookingESaldoExato`, `TestSimuladorComInjecaoDeFalhasERecuperacaoBlockchain`
 
 ### 10.5 Roteiro para Simular Queda de Nó e Adulteração na Arguição
 1. **Interrupção de 1 nó (continuidade com quórum 2/3):**

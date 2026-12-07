@@ -161,6 +161,11 @@ type DepositarTokens struct {
 	Motivo string `json:"motivo,omitempty"`
 }
 
+type SacarTokens struct {
+	Valor  int64  `json:"valor"`
+	Motivo string `json:"motivo,omitempty"`
+}
+
 type CarteiraUsuario struct {
 	UsuarioID    string `json:"usuario_id"`
 	ChavePublica string `json:"chave_publica"`

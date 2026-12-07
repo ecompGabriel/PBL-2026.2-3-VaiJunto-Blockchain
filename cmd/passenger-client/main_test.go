@@ -75,16 +75,24 @@ func TestOperacoesBlockchainPassageiro(t *testing.T) {
 			dados, _ := json.Marshal(protocol.CarteiraUsuario{
 				UsuarioID:    "pass-1",
 				ChavePublica: pubKey64,
-				Saldo:        5000,
+				Saldo:        50,
 				NonceAtual:   1,
+			})
+			return protocol.Resposta{Sucesso: true, Codigo: "ok", Mensagem: "ok", Dados: dados}
+		case "sacar_tokens":
+			dados, _ := json.Marshal(protocol.CarteiraUsuario{
+				UsuarioID:    "pass-1",
+				ChavePublica: pubKey64,
+				Saldo:        30,
+				NonceAtual:   2,
 			})
 			return protocol.Resposta{Sucesso: true, Codigo: "ok", Mensagem: "ok", Dados: dados}
 		case "consultar_carteira":
 			dados, _ := json.Marshal(protocol.CarteiraUsuario{
 				UsuarioID:    "pass-1",
 				ChavePublica: pubKey64,
-				Saldo:        5000,
-				NonceAtual:   1,
+				Saldo:        30,
+				NonceAtual:   2,
 			})
 			return protocol.Resposta{Sucesso: true, Codigo: "ok", Mensagem: "ok", Dados: dados}
 		case "concluir_viagem", "registrar_reputacao":
@@ -110,8 +118,8 @@ func TestOperacoesBlockchainPassageiro(t *testing.T) {
 	}
 	defer cliente.Fechar()
 
-	// 1. Depositar tokens via menu.
-	leitor := bufio.NewReader(strings.NewReader("5\n5000\nrecarga\n4\n6\nres-1\n0\n"))
+	// 1. Depositar 50 reais, sacar 20 reais, consultar carteira e concluir viagem via menu.
+	leitor := bufio.NewReader(strings.NewReader("5\n50\nrecarga\n6\n20\npix\n4\n7\nres-1\n0\n"))
 	executarMenuPassageiro(leitor, cliente)
 
 	// 2. Registrar avaliacao e consultar reputacao usando chave hex de 64 chars.
@@ -126,8 +134,8 @@ func TestOperacoesBlockchainPassageiro(t *testing.T) {
 
 	mu.Lock()
 	defer recebidasUnlock(&mu)
-	if len(recebidas) != 6 {
-		t.Fatalf("esperado 6 operacoes enviadas ao servidor, obteve %d", len(recebidas))
+	if len(recebidas) != 7 {
+		t.Fatalf("esperado 7 operacoes enviadas ao servidor, obteve %d", len(recebidas))
 	}
 
 	if recebidas[0].Operacao != "depositar_tokens" {
@@ -135,31 +143,40 @@ func TestOperacoesBlockchainPassageiro(t *testing.T) {
 	}
 	var dep protocol.DepositarTokens
 	_ = json.Unmarshal(recebidas[0].Dados, &dep)
-	if dep.Valor != 5000 || dep.Motivo != "recarga" {
+	if dep.Valor != 50 || dep.Motivo != "recarga" {
 		t.Fatalf("payload de deposito inesperado: %+v", dep)
 	}
 
-	if recebidas[1].Operacao != "consultar_carteira" {
-		t.Fatalf("esperava consultar_carteira, obteve %s", recebidas[1].Operacao)
+	if recebidas[1].Operacao != "sacar_tokens" {
+		t.Fatalf("esperava sacar_tokens, obteve %s", recebidas[1].Operacao)
 	}
-	if recebidas[2].Operacao != "concluir_viagem" {
-		t.Fatalf("esperava concluir_viagem, obteve %s", recebidas[2].Operacao)
+	var saq protocol.SacarTokens
+	_ = json.Unmarshal(recebidas[1].Dados, &saq)
+	if saq.Valor != 20 || saq.Motivo != "pix" {
+		t.Fatalf("payload de saque inesperado: %+v", saq)
+	}
+
+	if recebidas[2].Operacao != "consultar_carteira" {
+		t.Fatalf("esperava consultar_carteira, obteve %s", recebidas[2].Operacao)
+	}
+	if recebidas[3].Operacao != "concluir_viagem" {
+		t.Fatalf("esperava concluir_viagem, obteve %s", recebidas[3].Operacao)
 	}
 
 	var rep protocol.RegistrarReputacao
-	_ = json.Unmarshal(recebidas[3].Dados, &rep)
+	_ = json.Unmarshal(recebidas[4].Dados, &rep)
 	if rep.Categoria != "AVALIACAO" || rep.Nota != 5 || rep.AlvoUsuarioID != "mot-1" {
 		t.Fatalf("payload de avaliacao inesperado: %+v", rep)
 	}
 
 	var den protocol.RegistrarReputacao
-	_ = json.Unmarshal(recebidas[4].Dados, &den)
+	_ = json.Unmarshal(recebidas[5].Dados, &den)
 	if den.Categoria != "DENUNCIA" || den.AlvoPubKey != pubKey64 {
 		t.Fatalf("payload de denuncia inesperado: %+v", den)
 	}
 
-	if recebidas[5].Operacao != "consultar_reputacao" {
-		t.Fatalf("esperava consultar_reputacao, obteve %s", recebidas[5].Operacao)
+	if recebidas[6].Operacao != "consultar_reputacao" {
+		t.Fatalf("esperava consultar_reputacao, obteve %s", recebidas[6].Operacao)
 	}
 }
 

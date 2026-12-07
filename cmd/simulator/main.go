@@ -51,11 +51,11 @@ func main() {
 	fmt.Printf("Reservas Confirmadas (2PC + Escrow): %d\n", metricas.Sucessos)
 	fmt.Printf("Reservas Abortadas / Sem Vagas: %d\n", metricas.FalhasOuAbortos)
 	fmt.Printf("Altura Final da Blockchain: %d blocos\n", metricas.BlocosConfirmados)
-	fmt.Printf("Repasse Motorista A (Empresa A): %d tokens (R$ %d,%02d)\n",
-		metricas.TokensMotoristaA, metricas.TokensMotoristaA/100, metricas.TokensMotoristaA%100)
-	fmt.Printf("Repasse Motorista B (Empresa B): %d tokens (R$ %d,%02d)\n",
-		metricas.TokensMotoristaB, metricas.TokensMotoristaB/100, metricas.TokensMotoristaB%100)
-	fmt.Printf("Conservação Exata de Tokens: %v\n", metricas.ConservacaoTokensExata)
+	fmt.Printf("Repasse Motorista A (Empresa A): %d reais (R$ %d,00)\n",
+		metricas.TokensMotoristaA, metricas.TokensMotoristaA)
+	fmt.Printf("Repasse Motorista B (Empresa B): %d reais (R$ %d,00)\n",
+		metricas.TokensMotoristaB, metricas.TokensMotoristaB)
+	fmt.Printf("Conservação Exata de Reais: %v\n", metricas.ConservacaoTokensExata)
 	fmt.Printf("Consistência das 3 Cadeias do Consórcio: %v\n", metricas.CadeiasConsistentes)
 	fmt.Printf("Tempo de Execução: %v\n", metricas.TempoTotal)
 	fmt.Println("==================================================")
@@ -156,8 +156,8 @@ func ExecutarCenarioCarga(quantidadePassageiros int, falhaInjetadaFn func(empres
 	coordA.ConfigurarConsenso(consensoA)
 	clienteConsorcioA := consorcio.NovoCliente(parceirosDeA, clienteMapeado)
 
-	// 2. Registra os passageiros e credita 2500 tokens (valor de 1 itinerario completo) em lote no Bloco 1.
-	const depositoInicial int64 = 2500
+	// 2. Registra os passageiros e credita 25 reais (valor de 1 itinerario completo) em lote no Bloco 1.
+	const depositoInicial int64 = 25
 	chavesPassageiros := make([]ledger.ParChaves, quantidadePassageiros)
 	txsDeposito := make([]ledger.Transacao, 0, quantidadePassageiros)
 
@@ -234,8 +234,8 @@ func ExecutarCenarioCarga(quantidadePassageiros int, falhaInjetadaFn func(empres
 				Nonce:            1,
 				ValorTotal:       depositoInicial,
 				Trechos: []ledger.TrechoEscrow{
-					{MotoristaPubKey: pubMotoristaA, EmpresaID: "empresa-a", Valor: 1000},
-					{MotoristaPubKey: pubMotoristaB, EmpresaID: "empresa-b", Valor: 1500},
+					{MotoristaPubKey: pubMotoristaA, EmpresaID: "empresa-a", Valor: 10},
+					{MotoristaPubKey: pubMotoristaB, EmpresaID: "empresa-b", Valor: 15},
 				},
 				InicioViagem: inicioCaronaA.Unix(),
 			}

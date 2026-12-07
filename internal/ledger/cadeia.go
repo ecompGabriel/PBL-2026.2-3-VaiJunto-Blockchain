@@ -97,6 +97,22 @@ func aplicarTransacao(estado *Estado, tx Transacao) error {
 		}
 		estado.Saldos[p.Destino] += p.Valor
 
+	case TipoSaque:
+		var p PayloadSaque
+		if err := json.Unmarshal(tx.Payload, &p); err != nil {
+			return fmt.Errorf("payload saque invalido: %w", err)
+		}
+		if p.Valor <= 0 {
+			return fmt.Errorf("valor <= 0 no saque")
+		}
+		if p.Origem != "" && p.Origem != tx.Origem {
+			return fmt.Errorf("apenas o titular pode sacar da propria carteira")
+		}
+		if estado.Saldos[tx.Origem] < p.Valor {
+			return fmt.Errorf("saldo insuficiente para saque: tem R$ %d, precisa de R$ %d", estado.Saldos[tx.Origem], p.Valor)
+		}
+		estado.Saldos[tx.Origem] -= p.Valor
+
 	case TipoEscrowLock:
 		var p PayloadEscrowLock
 		if err := json.Unmarshal(tx.Payload, &p); err != nil {

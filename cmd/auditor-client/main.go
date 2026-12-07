@@ -382,7 +382,7 @@ func AuditarItinerario(cadeia *ledger.Cadeia, reservaID string) (AuditoriaItiner
 						Tipo:               tx.Tipo,
 						OrigemPubKey:       tx.Origem,
 						Timestamp:          tx.Timestamp,
-						Detalhes:           fmt.Sprintf("Bloqueio em escrow de %d tokens em %d trecho(s)", p.ValorTotal, len(p.Trechos)),
+						Detalhes:           fmt.Sprintf("Bloqueio em escrow de R$ %d,00 (%d reais) em %d trecho(s)", p.ValorTotal, p.ValorTotal, len(p.Trechos)),
 					})
 				}
 			case ledger.TipoEscrowRelease:
@@ -476,6 +476,20 @@ func AuditarUsuario(cadeia *ledger.Cadeia, pubKey string) (AuditoriaUsuario, err
 						TransacaoID:        tx.ID,
 						Tipo:               string(tx.Tipo),
 						ValorDelta:         p.Valor,
+						Detalhe:            p.Motivo,
+						Timestamp:          tx.Timestamp,
+					})
+				}
+
+			case ledger.TipoSaque:
+				var p ledger.PayloadSaque
+				if json.Unmarshal(tx.Payload, &p) == nil && tx.Origem == pubKey {
+					aud.Movimentacoes = append(aud.Movimentacoes, MovimentacaoSaldo{
+						BlocoIndex:         bloco.Index,
+						EmpresaPropositora: bloco.EmpresasID,
+						TransacaoID:        tx.ID,
+						Tipo:               string(tx.Tipo),
+						ValorDelta:         -p.Valor,
 						Detalhe:            p.Motivo,
 						Timestamp:          tx.Timestamp,
 					})
@@ -639,12 +653,12 @@ func imprimirAuditoriaItinerario(w io.Writer, aud AuditoriaItinerario) {
 		return
 	}
 	if aud.Escrow.ReservaID != "" {
-		fmt.Fprintf(w, "Status Escrow: %s | Valor Total: R$ %d,%02d (%d tokens)\n",
-			aud.Escrow.Status, aud.Escrow.ValorTotal/100, aud.Escrow.ValorTotal%100, aud.Escrow.ValorTotal)
+		fmt.Fprintf(w, "Status Escrow: %s | Valor Total: R$ %d,00 (%d reais)\n",
+			aud.Escrow.Status, aud.Escrow.ValorTotal, aud.Escrow.ValorTotal)
 		fmt.Fprintf(w, "Passageiro: %s\n", abreviar(aud.Escrow.PassageiroPubKey))
 		for i, t := range aud.Escrow.Trechos {
-			fmt.Fprintf(w, "  Trecho %d: Empresa=%s | Motorista=%s | Valor=R$ %d,%02d\n",
-				i, t.EmpresaID, abreviar(t.MotoristaPubKey), t.Valor/100, t.Valor%100)
+			fmt.Fprintf(w, "  Trecho %d: Empresa=%s | Motorista=%s | Valor=R$ %d,00\n",
+				i, t.EmpresaID, abreviar(t.MotoristaPubKey), t.Valor)
 		}
 	}
 	fmt.Fprintln(w, "Eventos registrados na cadeia:")
@@ -656,14 +670,14 @@ func imprimirAuditoriaItinerario(w io.Writer, aud AuditoriaItinerario) {
 
 func imprimirAuditoriaUsuario(w io.Writer, aud AuditoriaUsuario) {
 	fmt.Fprintf(w, "\n=== Auditoria Pública do Usuário (%s) ===\n", abreviar(aud.ChavePublica))
-	fmt.Fprintf(w, "Saldo Atual: R$ %d,%02d (%d tokens) | Nonce: %d\n",
-		aud.SaldoAtual/100, aud.SaldoAtual%100, aud.SaldoAtual, aud.NonceAtual)
+	fmt.Fprintf(w, "Saldo Atual: R$ %d,00 (%d reais) | Nonce: %d\n",
+		aud.SaldoAtual, aud.SaldoAtual, aud.NonceAtual)
 	fmt.Fprintf(w, "Reputação: %d avaliações (média %.2f) | Ausências: %d | Cancel. Tardios: %d | Denúncias: %d\n",
 		aud.Reputacao.TotalAvaliacoes, aud.Reputacao.MediaNotas,
 		aud.Reputacao.TotalAusencias, aud.Reputacao.TotalCancelamentosTardios, aud.Reputacao.TotalDenuncias)
 	fmt.Fprintln(w, "Movimentações financeiras:")
 	for _, m := range aud.Movimentacoes {
-		fmt.Fprintf(w, "  [Bloco #%d | %s] %s (%+d tokens) | Reserva: %s | %s\n",
+		fmt.Fprintf(w, "  [Bloco #%d | %s] %s (%+d reais) | Reserva: %s | %s\n",
 			m.BlocoIndex, m.EmpresaPropositora, m.Tipo, m.ValorDelta, m.ReservaID, m.Detalhe)
 	}
 	fmt.Fprintln(w, "Ocorrências de reputação:")

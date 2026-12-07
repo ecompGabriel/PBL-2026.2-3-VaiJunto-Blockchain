@@ -122,9 +122,27 @@ func TestOperacoesBlockchainMotorista(t *testing.T) {
 				dados, _ := json.Marshal(protocol.CarteiraUsuario{
 					UsuarioID:    "mot-1",
 					ChavePublica: pubKey64,
-					Saldo:        3500,
+					Saldo:        35,
 					NonceAtual:   2,
 				})
+				resp.Dados = dados
+			case "depositar_tokens":
+				dados, _ := json.Marshal(protocol.CarteiraUsuario{
+					UsuarioID:    "mot-1",
+					ChavePublica: pubKey64,
+					Saldo:        55,
+					NonceAtual:   3,
+				})
+				resp.Mensagem = "depósito em reais creditado na carteira com sucesso"
+				resp.Dados = dados
+			case "sacar_tokens":
+				dados, _ := json.Marshal(protocol.CarteiraUsuario{
+					UsuarioID:    "mot-1",
+					ChavePublica: pubKey64,
+					Saldo:        45,
+					NonceAtual:   4,
+				})
+				resp.Mensagem = "saque em reais realizado com sucesso"
 				resp.Dados = dados
 			case "registrar_reputacao":
 				var rr protocol.RegistrarReputacao
@@ -161,12 +179,14 @@ func TestOperacoesBlockchainMotorista(t *testing.T) {
 	defer cliente.Fechar()
 
 	// Fluxo do menu:
-	// 4 (carteira) -> 5 (avaliacao nota 5) -> 5 (NO_SHOW) -> 6 (consultar propria reputacao) -> 0 (sair)
+	// 4 (carteira) -> 5 (depositar 20) -> 6 (sacar 10) -> 7 (avaliacao nota 5) -> 7 (NO_SHOW) -> 8 (consultar reputacao) -> 0 (sair)
 	entradas := strings.Join([]string{
 		"4",
-		"5", "res-10", "1", "5", "pass-1", "passageiro pontual",
-		"5", "res-11", "2", "", "nao compareceu no embarque",
-		"6", "",
+		"5", "20", "saldo motorista",
+		"6", "10", "saque pix",
+		"7", "res-10", "1", "5", "pass-1", "passageiro pontual",
+		"7", "res-11", "2", "", "nao compareceu no embarque",
+		"8", "",
 		"0",
 	}, "\n") + "\n"
 
@@ -175,8 +195,11 @@ func TestOperacoesBlockchainMotorista(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	if len(operacoes) != 4 {
-		t.Fatalf("esperava 4 operacoes enviadas ao servidor, obtido %d: %v", len(operacoes), operacoes)
+	if len(operacoes) != 6 {
+		t.Fatalf("esperava 6 operacoes enviadas ao servidor, obtido %d: %v", len(operacoes), operacoes)
+	}
+	if operacoes[1] != "depositar_tokens" || operacoes[2] != "sacar_tokens" {
+		t.Fatalf("esperava depositar_tokens e sacar_tokens nas posicoes 1 e 2, obtido %v", operacoes)
 	}
 	if len(reputacoesEnviadas) != 2 {
 		t.Fatalf("esperava 2 registros de reputacao, obtido %d", len(reputacoesEnviadas))

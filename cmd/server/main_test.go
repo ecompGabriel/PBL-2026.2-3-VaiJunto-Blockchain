@@ -464,15 +464,15 @@ func TestFluxoCompletoTCPComBlockchainEscrowEReputacao(t *testing.T) {
 		t.Fatalf("reserva sem saldo deveria falhar: err=%v resp=%+v", err, resp)
 	}
 
-	// 5. Passageiro deposita 5000 tokens (R$ 50,00).
+	// 5. Passageiro deposita 50 reais (R$ 50,00).
 	resp, err = enviarRequisicaoTeste(encPass, decPass, "8", "depositar_tokens", protocol.DepositarTokens{
-		Valor: 5000, Motivo: "deposito inicial",
+		Valor: 50, Motivo: "deposito inicial",
 	})
 	if err != nil || !resp.Sucesso {
-		t.Fatalf("falha ao depositar tokens: err=%v resp=%+v", err, resp)
+		t.Fatalf("falha ao depositar reais: err=%v resp=%+v", err, resp)
 	}
 
-	// 6. Agora confirma a reserva -> trava 4000 em escrow.
+	// 6. Agora confirma a reserva -> trava 40 reais em escrow.
 	resp, err = enviarRequisicaoTeste(encPass, decPass, "9", "confirmar_reserva", protocol.ConfirmarReserva{
 		IDReserva: "res-tcp-1", QuantidadeAssentos: 1, Trechos: refs,
 	})
@@ -492,7 +492,7 @@ func TestFluxoCompletoTCPComBlockchainEscrowEReputacao(t *testing.T) {
 		t.Fatalf("avaliacao antes da conclusao deveria ser recusada: err=%v resp=%+v", err, resp)
 	}
 
-	// 7. Passageiro confirma conclusao da viagem -> motoristas recebem 1500 e 2500.
+	// 7. Passageiro confirma conclusao da viagem -> motoristas recebem 15 e 25 reais.
 	resp, err = enviarRequisicaoTeste(encPass, decPass, "11", "concluir_viagem", protocol.ConcluirViagem{
 		IDReserva: "res-tcp-1",
 	})
@@ -506,8 +506,27 @@ func TestFluxoCompletoTCPComBlockchainEscrowEReputacao(t *testing.T) {
 	}
 	var cartA protocol.CarteiraUsuario
 	_ = json.Unmarshal(resp.Dados, &cartA)
-	if cartA.Saldo != 1500 {
-		t.Fatalf("saldo esperado de mot-a = 1500, obtido %d", cartA.Saldo)
+	if cartA.Saldo != 15 {
+		t.Fatalf("saldo esperado de mot-a = 15 reais, obtido %d", cartA.Saldo)
+	}
+
+	// Motorista A saca 5 reais (saldo vai de 15 para 10) e depois falha ao tentar sacar 50 reais.
+	resp, err = enviarRequisicaoTeste(encMotA, decMotA, "12b", "sacar_tokens", protocol.SacarTokens{
+		Valor: 5, Motivo: "saque pix",
+	})
+	if err != nil || !resp.Sucesso {
+		t.Fatalf("falha ao sacar 5 reais de mot-a: err=%v resp=%+v", err, resp)
+	}
+	_ = json.Unmarshal(resp.Dados, &cartA)
+	if cartA.Saldo != 10 {
+		t.Fatalf("saldo esperado de mot-a apos saque de 5 = 10 reais, obtido %d", cartA.Saldo)
+	}
+
+	resp, err = enviarRequisicaoTeste(encMotA, decMotA, "12c", "sacar_tokens", protocol.SacarTokens{
+		Valor: 50, Motivo: "saque excessivo",
+	})
+	if err != nil || resp.Sucesso {
+		t.Fatalf("saque acima do saldo deveria ser recusado: err=%v resp=%+v", err, resp)
 	}
 
 	resp, err = enviarRequisicaoTeste(encMotB, decMotB, "13", "consultar_carteira", struct{}{})
@@ -516,8 +535,8 @@ func TestFluxoCompletoTCPComBlockchainEscrowEReputacao(t *testing.T) {
 	}
 	var cartB protocol.CarteiraUsuario
 	_ = json.Unmarshal(resp.Dados, &cartB)
-	if cartB.Saldo != 2500 {
-		t.Fatalf("saldo esperado de mot-b = 2500, obtido %d", cartB.Saldo)
+	if cartB.Saldo != 25 {
+		t.Fatalf("saldo esperado de mot-b = 25 reais, obtido %d", cartB.Saldo)
 	}
 
 	// 8. Passageiro avalia mot-b e verifica a reputacao consultada por empresa-a.
@@ -553,7 +572,7 @@ func TestFluxoCompletoTCPComBlockchainEscrowEReputacao(t *testing.T) {
 	}
 	var rel protocol.RelatorioAuditoria
 	_ = json.Unmarshal(resp.Dados, &rel)
-	if !rel.CadeiaIntegra || rel.EscrowStatus != string(ledger.EscrowLiberado) || rel.EscrowValorTotal != 4000 {
+	if !rel.CadeiaIntegra || rel.EscrowStatus != string(ledger.EscrowLiberado) || rel.EscrowValorTotal != 40 {
 		t.Fatalf("relatorio de auditoria inesperado: %+v", rel)
 	}
 }
@@ -584,7 +603,7 @@ func TestCancelamentoTCPAplicaRegraNaBlockchain(t *testing.T) {
 		Rota: []string{"Feira", "Salvador"}, Capacidade: 2, PrecosCentavos: []int64{1000}, DuracoesMinutos: []int{60},
 	})
 
-	_, _ = enviarRequisicaoTeste(encPass, decPass, "4", "depositar_tokens", protocol.DepositarTokens{Valor: 1000})
+	_, _ = enviarRequisicaoTeste(encPass, decPass, "4", "depositar_tokens", protocol.DepositarTokens{Valor: 10})
 	resp, err := enviarRequisicaoTeste(encPass, decPass, "5", "confirmar_reserva", protocol.ConfirmarReserva{
 		IDReserva: "res-tardia", QuantidadeAssentos: 1,
 		Trechos: []protocol.ReferenciaTrecho{{EmpresaID: "empresa-a", CaronaID: "car-prox", Ordem: 0}},
@@ -600,19 +619,19 @@ func TestCancelamentoTCPAplicaRegraNaBlockchain(t *testing.T) {
 		t.Fatalf("falha ao cancelar reserva: err=%v resp=%+v", err, resp)
 	}
 
-	// Passageiro recebe 80% (800) e motorista recebe 20% (200) de compensacao.
+	// Passageiro recebe 80% (8 reais) e motorista recebe 20% (2 reais) de compensacao.
 	resp, _ = enviarRequisicaoTeste(encPass, decPass, "7", "consultar_carteira", struct{}{})
 	var cartPass protocol.CarteiraUsuario
 	_ = json.Unmarshal(resp.Dados, &cartPass)
-	if cartPass.Saldo != 800 {
-		t.Fatalf("esperado saldo 800 apos multa de 20%%, obtido %d", cartPass.Saldo)
+	if cartPass.Saldo != 8 {
+		t.Fatalf("esperado saldo 8 reais apos multa de 20%%, obtido %d", cartPass.Saldo)
 	}
 
 	resp, _ = enviarRequisicaoTeste(encMot, decMot, "8", "consultar_carteira", struct{}{})
 	var cartMot protocol.CarteiraUsuario
 	_ = json.Unmarshal(resp.Dados, &cartMot)
-	if cartMot.Saldo != 200 {
-		t.Fatalf("esperado saldo 200 para motorista por cancelamento tardio, obtido %d", cartMot.Saldo)
+	if cartMot.Saldo != 2 {
+		t.Fatalf("esperado saldo 2 reais para motorista por cancelamento tardio, obtido %d", cartMot.Saldo)
 	}
 
 	// Tambem contabiliza 1 cancelamento tardio na reputacao do passageiro.

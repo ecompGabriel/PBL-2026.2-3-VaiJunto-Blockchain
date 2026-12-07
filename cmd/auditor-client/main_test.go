@@ -91,11 +91,16 @@ func montarCadeiaExemploAuditor(t *testing.T) ([]ledger.Bloco, ledger.ParChaves,
 	txRel := criarTxAssinadaAuditorTeste(t, "tx-r1", ledger.TipoEscrowRelease, passageiro, 3, 6000, ledger.PayloadEscrowRelease{
 		ReservaID: "res-aud-1",
 	})
+	txSaque := criarTxAssinadaAuditorTeste(t, "tx-s1", ledger.TipoSaque, motorista1, 1, 6050, ledger.PayloadSaque{
+		Origem: motorista1.ChavePublica,
+		Valor:  10,
+		Motivo: "saque pix",
+	})
 	txAval, err := ledger.NovaTransacaoReputacao("tx-a1", passageiro, 4, 6100, motorista2.ChavePublica, "res-aud-1", ledger.CategoriaAvaliacao, 5, "excelente trecho")
 	if err != nil {
 		t.Fatalf("erro ao criar avaliacao: %v", err)
 	}
-	if err := cad.AdicionarBloco(ledger.NovoBloco(cad.UltimoBloco(), []ledger.Transacao{txRel, txAval}, "empresa-b")); err != nil {
+	if err := cad.AdicionarBloco(ledger.NovoBloco(cad.UltimoBloco(), []ledger.Transacao{txRel, txSaque, txAval}, "empresa-b")); err != nil {
 		t.Fatalf("erro no bloco 2: %v", err)
 	}
 
@@ -165,8 +170,8 @@ func TestAuditarRedeDetectaNoAdulteradoENoOffline(t *testing.T) {
 	}
 
 	audMot1, _ := AuditarUsuario(rel.Cadeia, motorista1.ChavePublica)
-	if audMot1.SaldoAtual != 50 {
-		t.Fatalf("saldo esperado do motorista1 = 50, obteve %d", audMot1.SaldoAtual)
+	if audMot1.SaldoAtual != 40 || len(audMot1.Movimentacoes) != 2 || audMot1.Movimentacoes[1].Tipo != string(ledger.TipoSaque) || audMot1.Movimentacoes[1].ValorDelta != -10 {
+		t.Fatalf("auditoria esperada do motorista1 com saque de -10 e saldo 40, obteve %+v", audMot1)
 	}
 
 	audMot2, _ := AuditarUsuario(rel.Cadeia, motorista2.ChavePublica)
@@ -175,11 +180,11 @@ func TestAuditarRedeDetectaNoAdulteradoENoOffline(t *testing.T) {
 	}
 
 	// Testa o menu interativo do auditor passando por todas as opcoes.
-	entrada := fmt.Sprintf("1\n2\nres-aud-1\n3\n%s\n4\n0\n", motorista2.ChavePublica)
+	entrada := fmt.Sprintf("1\n2\nres-aud-1\n3\n%s\n4\n0\n", motorista1.ChavePublica)
 	var saida bytes.Buffer
 	executarMenuAuditor(bufio.NewReader(strings.NewReader(entrada)), &saida, auditor)
 	textoSaida := saida.String()
-	if !strings.Contains(textoSaida, "ÍNTEGRO") || !strings.Contains(textoSaida, "ADULTERADO/INVÁLIDO") || !strings.Contains(textoSaida, "res-aud-1") {
+	if !strings.Contains(textoSaida, "ÍNTEGRO") || !strings.Contains(textoSaida, "ADULTERADO/INVÁLIDO") || !strings.Contains(textoSaida, "res-aud-1") || !strings.Contains(textoSaida, "reais") {
 		t.Fatalf("saida do menu auditor incompleta:\n%s", textoSaida)
 	}
 }

@@ -15,11 +15,11 @@ func TestSimuladorComprovandoAusenciaDeOverbookingESaldoExato(t *testing.T) {
 	if metricas.FalhasOuAbortos != 25 {
 		t.Fatalf("esperava 25 abortos seguros por falta de vagas, mas obteve %d", metricas.FalhasOuAbortos)
 	}
-	if metricas.TokensMotoristaA != 5000 {
-		t.Fatalf("motorista-a deveria receber 5000 tokens (5 x 1000), obteve %d", metricas.TokensMotoristaA)
+	if metricas.TokensMotoristaA != 50 {
+		t.Fatalf("motorista-a deveria receber 50 reais (5 x 10), obteve %d", metricas.TokensMotoristaA)
 	}
-	if metricas.TokensMotoristaB != 7500 {
-		t.Fatalf("motorista-b deveria receber 7500 tokens (5 x 1500), obteve %d", metricas.TokensMotoristaB)
+	if metricas.TokensMotoristaB != 75 {
+		t.Fatalf("motorista-b deveria receber 75 reais (5 x 15), obteve %d", metricas.TokensMotoristaB)
 	}
 	if !metricas.ConservacaoTokensExata {
 		t.Fatal("violacao na conservacao de tokens detectada (gasto duplo ou perda de saldo)")

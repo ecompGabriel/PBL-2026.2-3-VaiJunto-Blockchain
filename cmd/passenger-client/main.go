@@ -39,10 +39,11 @@ func executarMenuPassageiro(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 		fmt.Println("2 - Consultar minhas reservas")
 		fmt.Println("3 - Cancelar reserva")
 		fmt.Println("4 - Consultar carteira e saldo")
-		fmt.Println("5 - Depositar créditos (tokens)")
-		fmt.Println("6 - Confirmar conclusão da viagem (liberar pagamento)")
-		fmt.Println("7 - Avaliar motorista / registrar denúncia ou ausência")
-		fmt.Println("8 - Consultar reputação de usuário")
+		fmt.Println("5 - Depositar reais")
+		fmt.Println("6 - Sacar reais")
+		fmt.Println("7 - Confirmar conclusão da viagem (liberar pagamento)")
+		fmt.Println("8 - Avaliar motorista / registrar denúncia ou ausência")
+		fmt.Println("9 - Consultar reputação de usuário")
 		fmt.Println("0 - Sair")
 
 		opcao := lerTexto(leitor, "Escolha: ")
@@ -58,10 +59,12 @@ func executarMenuPassageiro(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 		case "5":
 			depositarTokens(leitor, cliente)
 		case "6":
-			concluirViagem(leitor, cliente)
+			sacarTokens(leitor, cliente)
 		case "7":
-			registrarReputacao(leitor, cliente)
+			concluirViagem(leitor, cliente)
 		case "8":
+			registrarReputacao(leitor, cliente)
+		case "9":
 			consultarReputacao(leitor, cliente)
 		case "0":
 			fmt.Println("Até logo!")
@@ -122,7 +125,7 @@ func autenticar(leitor *bufio.Reader, cliente *clienttcp.Cliente, perfil string)
 		fmt.Println("Sessão iniciada com sucesso.")
 		if sessao.ChavePublica != "" {
 			fmt.Printf("Chave pública: %s\n", abreviarChave(sessao.ChavePublica))
-			fmt.Printf("Saldo atual: R$ %d,%02d (%d tokens)\n", sessao.Saldo/100, sessao.Saldo%100, sessao.Saldo)
+			fmt.Printf("Saldo atual: R$ %d,00 (%d reais)\n", sessao.Saldo, sessao.Saldo)
 		}
 		return true
 	}
@@ -287,12 +290,12 @@ func consultarCarteira(cliente *clienttcp.Cliente) {
 
 	fmt.Printf("\nCarteira de %s\n", carteira.UsuarioID)
 	fmt.Printf("Chave pública: %s\n", carteira.ChavePublica)
-	fmt.Printf("Saldo disponível: R$ %d,%02d (%d tokens)\n", carteira.Saldo/100, carteira.Saldo%100, carteira.Saldo)
+	fmt.Printf("Saldo disponível: R$ %d,00 (%d reais)\n", carteira.Saldo, carteira.Saldo)
 	fmt.Printf("Nonce atual: %d\n", carteira.NonceAtual)
 }
 
 func depositarTokens(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
-	valor := int64(lerInteiroPositivo(leitor, "Valor do depósito em centavos/tokens (ex.: 5000 = R$ 50,00): "))
+	valor := lerValorEmReais(leitor, "Valor do depósito em reais (ex.: 50): ")
 	motivo := lerTextoOpcional(leitor, "Motivo (opcional, Enter para 'deposito'): ")
 
 	var carteira protocol.CarteiraUsuario
@@ -310,7 +313,50 @@ func depositarTokens(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 	}
 
 	fmt.Println(resposta.Mensagem)
-	fmt.Printf("Novo saldo: R$ %d,%02d (%d tokens)\n", carteira.Saldo/100, carteira.Saldo%100, carteira.Saldo)
+	fmt.Printf("Novo saldo: R$ %d,00 (%d reais)\n", carteira.Saldo, carteira.Saldo)
+}
+
+func sacarTokens(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	valor := lerValorEmReais(leitor, "Valor do saque em reais (ex.: 20): ")
+	motivo := lerTextoOpcional(leitor, "Motivo (opcional, Enter para 'saque'): ")
+
+	var carteira protocol.CarteiraUsuario
+	resposta, err := cliente.Enviar("sacar_tokens", protocol.SacarTokens{
+		Valor:  valor,
+		Motivo: motivo,
+	}, &carteira)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Saque recusado:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+	fmt.Printf("Novo saldo: R$ %d,00 (%d reais)\n", carteira.Saldo, carteira.Saldo)
+}
+
+func lerValorEmReais(leitor *bufio.Reader, pergunta string) int64 {
+	for {
+		texto := strings.ReplaceAll(lerTexto(leitor, pergunta), ",", ".")
+		partes := strings.Split(texto, ".")
+		if len(partes) > 2 || partes[0] == "" {
+			fmt.Println("Informe um valor válido em reais (ex.: 50 ou 50,00).")
+			continue
+		}
+		if len(partes) == 2 && partes[1] != "0" && partes[1] != "00" {
+			fmt.Println("O token da carteira opera em reais inteiros (ex.: 50 ou 50,00).")
+			continue
+		}
+		valor, err := strconv.ParseInt(partes[0], 10, 64)
+		if err != nil || valor <= 0 {
+			fmt.Println("Digite um valor em reais maior que zero.")
+			continue
+		}
+		return valor
+	}
 }
 
 func concluirViagem(leitor *bufio.Reader, cliente *clienttcp.Cliente) {

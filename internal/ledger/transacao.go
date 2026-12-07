@@ -11,6 +11,7 @@ type TipoTransacao string
 
 const (
 	TipoCredito       TipoTransacao = "CREDITO"
+	TipoSaque         TipoTransacao = "SAQUE"
 	TipoEscrowLock    TipoTransacao = "ESCROW_LOCK"
 	TipoEscrowRelease TipoTransacao = "ESCROW_RELEASE"
 	TipoCancelamento  TipoTransacao = "CANCELAMENTO"
@@ -28,21 +29,28 @@ type Transacao struct {
 	Assinatura string          `json:"assinatura"` // Assinatura Ed25519 (hex) do autor
 }
 
-// PayloadCredito representa a entrada de tokens na carteira de um usuario.
+// PayloadCredito representa a entrada (deposito) de reais na carteira de um usuario.
 type PayloadCredito struct {
-	Destino string `json:"destino"` // Chave publica de quem recebe os tokens
-	Valor   int64  `json:"valor"`   // Quantidade de tokens (sempre > 0)
+	Destino string `json:"destino"` // Chave publica de quem recebe os reais
+	Valor   int64  `json:"valor"`   // Quantidade em reais (sempre > 0)
 	Motivo  string `json:"motivo"`  // Ex: "saldo-inicial" ou "deposito"
+}
+
+// PayloadSaque representa a retirada (saque) de reais da carteira de um usuario.
+type PayloadSaque struct {
+	Origem string `json:"origem"` // Chave publica de quem realiza o saque
+	Valor  int64  `json:"valor"`  // Quantidade em reais (sempre > 0)
+	Motivo string `json:"motivo"` // Ex: "saque"
 }
 
 // TrechoEscrow representa a parte de um motorista especifico dentro de um itinerario.
 type TrechoEscrow struct {
 	MotoristaPubKey string `json:"motorista_pub_key"` // Chave publica do motorista que vai dirigir
 	EmpresaID       string `json:"empresa_id"`        // Empresa onde a carona foi publicada
-	Valor           int64  `json:"valor"`             // Valor deste trecho em tokens
+	Valor           int64  `json:"valor"`             // Valor deste trecho em reais
 }
 
-// PayloadEscrowLock trava os tokens do passageiro em custodia ate a viagem terminar.
+// PayloadEscrowLock trava os reais do passageiro em custodia ate a viagem terminar.
 type PayloadEscrowLock struct {
 	ReservaID    string         `json:"reserva_id"`    // ID unico da reserva/itinerario
 	ValorTotal   int64          `json:"valor_total"`   // Soma dos valores dos trechos

@@ -9,7 +9,7 @@ Este documento detalha o funcionamento interno do livro-razão distribuído (*bl
 - **Rede Permissionada de Consórcio:** operada pelos **3 nós servidores** das empresas participantes (`empresa-a`, `empresa-b`, `empresa-c`).
 - **Sem Servidor Central e sem PoW:** como as empresas participantes são conhecidas, a rede utiliza quórum de maioria simples entre nós validadores autenticados por **Ed25519**, dispensando mineração computacional (*Proof of Work*) e permitindo confirmação determinística imediata.
 - **Identidade Portátil do Usuário:** cada motorista e passageiro recebe um par de chaves **Ed25519** no cadastro (`internal/auth/usuarios.go`). Sua **chave pública hexadecimal** (32 bytes / 64 caracteres hex) é sua identidade global no livro-razão, desacoplada do servidor de origem.
-- **Unidade Monetária:** `1 token = 1 centavo de Real` (ex.: `2500 tokens = R$ 25,00`).
+- **Unidade Monetária (Token = Reais):** `1 real = R$ 1,00` (ex.: `25 reais = R$ 25,00`; suporta depósito via `CREDITO` e saque via `SAQUE`).
 
 ---
 
@@ -94,14 +94,15 @@ assinatura = hex(ed25519.Sign(chavePrivada, dados))
 
 A validação `VerificarTransacao(tx)` executa `ed25519.Verify(chavePublicaOrigem, dados, assinatura)`, garantindo autenticidade e não repúdio.
 
-### 3.3 Os 5 Tipos de Transação
+### 3.3 Os 6 Tipos de Transação
 
 | `tipo` | Estrutura de `payload` | Regras Aplicadas na Rede (`cadeia.go`) |
 | :--- | :--- | :--- |
-| `CREDITO` | `{ "destino", "valor", "motivo" }` | Exige `destino != ""` e `valor > 0`. Soma `valor` ao saldo da conta destino. |
+| `CREDITO` | `{ "destino", "valor", "motivo" }` | Exige `destino != ""` e `valor > 0`. Soma `valor` (em reais) ao saldo da conta destino. |
+| `SAQUE` | `{ "origem", "valor", "motivo" }` | Exige `valor > 0`, `Origem == tx.Origem` e `Saldos[Origem] >= valor`. Debita `valor` em reais da carteira do titular. |
 | `ESCROW_LOCK` | `{ "reserva_id", "valor_total", "trechos": [{ "motorista_pub_key", "empresa_id", "valor" }], "inicio_viagem" }` | Exige `reserva_id` inédito, soma exata dos trechos igual a `valor_total` e `Saldos[Origem] >= valor_total`. Debita o passageiro e cria o escrow `TRAVADO`. |
 | `ESCROW_RELEASE` | `{ "reserva_id" }` | Exige `Origem == PassageiroPubKey` e status `TRAVADO`. Credita todos os motoristas de todos os trechos atomicamente e muda status para `LIBERADO`. |
-| `CANCELAMENTO` | `{ "reserva_id", "motivo" }` | Aceita apenas do passageiro ou de motorista participante, com status `TRAVADO`. Se motorista cancelar ou faltar `>= 7200s` (2h) para `inicio_viagem`, reembolsa **100%** ao passageiro; caso contrário, devolve **80%** ao passageiro e reparte **20%** proporcionalmente entre os motoristas (com resto inteiro em `Trechos[0]` para conservação exata de tokens). |
+| `CANCELAMENTO` | `{ "reserva_id", "motivo" }` | Aceita apenas do passageiro ou de motorista participante, com status `TRAVADO`. Se motorista cancelar ou faltar `>= 7200s` (2h) para `inicio_viagem`, reembolsa **100%** ao passageiro; caso contrário, devolve **80%** ao passageiro e reparte **20%** proporcionalmente entre os motoristas (com resto inteiro em `Trechos[0]` para conservação exata de reais). |
 | `AVALIACAO` | `{ "alvo", "reserva_id", "categoria", "nota", "comentario" }` | `categoria` em `{"AVALIACAO", "NO_SHOW", "DENUNCIA"}`. Exige `Origem != Alvo`, participação real de ambos na `reserva_id` (`passageiro <-> motorista`), nota `1..5` e status `LIBERADO` quando `categoria == "AVALIACAO"`. |
 
 ---

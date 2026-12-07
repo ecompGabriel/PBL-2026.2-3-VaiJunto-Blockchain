@@ -259,8 +259,11 @@ func tratarRequisicao(
 		}
 		return tratarCancelarReserva(requisicao, ctxSrv, sessao.UsuarioID)
 
-	case "depositar_tokens":
+	case "depositar_tokens", "depositar_reais":
 		return tratarDepositarTokens(requisicao, ctxSrv, sessao.UsuarioID)
+
+	case "sacar_tokens", "sacar_reais":
+		return tratarSacarTokens(requisicao, ctxSrv, sessao.UsuarioID)
 
 	case "consultar_carteira":
 		return tratarConsultarCarteira(requisicao, ctxSrv, sessao.UsuarioID)
@@ -627,7 +630,7 @@ func tratarConfirmarReserva(
 	if ctxSrv.cadeia != nil {
 		if esc, existe := ctxSrv.cadeia.ObterEscrow(reserva.ID); existe {
 			respReserva.StatusEscrow = string(esc.Status)
-			respReserva.ValorTotalCentavos = esc.ValorTotal
+			respReserva.ValorTotalCentavos = esc.ValorTotal * 100
 		}
 	}
 
@@ -636,6 +639,13 @@ func tratarConfirmarReserva(
 		"reserva confirmada com sucesso",
 		respReserva,
 	)
+}
+
+func precoCentavosParaReais(precoCentavos int64) int64 {
+	if precoCentavos >= 100 {
+		return (precoCentavos + 99) / 100
+	}
+	return precoCentavos
 }
 
 func montarInfoEscrowReserva(
@@ -680,7 +690,7 @@ func montarInfoEscrowReserva(
 			return nil, fmt.Errorf("chave pública do motorista não encontrada para a carona %s", ref.CaronaID)
 		}
 
-		valorTrecho := trecho.PrecoCentavos * int64(quantidadeAssentos)
+		valorTrecho := precoCentavosParaReais(trecho.PrecoCentavos) * int64(quantidadeAssentos)
 		if valorTrecho <= 0 {
 			return nil, fmt.Errorf("preço inválido no trecho %d da carona %s", ref.Ordem, ref.CaronaID)
 		}
@@ -765,7 +775,7 @@ func tratarConsultarReservas(
 		if ctxSrv.cadeia != nil {
 			if esc, existe := ctxSrv.cadeia.ObterEscrow(reserva.ID); existe {
 				item.StatusEscrow = string(esc.Status)
-				item.ValorTotalCentavos = esc.ValorTotal
+				item.ValorTotalCentavos = esc.ValorTotal * 100
 			}
 		}
 
@@ -902,7 +912,67 @@ func tratarDepositarTokens(
 		return respostaErro(requisicao.ID, "deposito_recusado", err.Error())
 	}
 
-	return respostaSucesso(requisicao.ID, "créditos emitidos na carteira com sucesso", protocol.CarteiraUsuario{
+	return respostaSucesso(requisicao.ID, "depósito em reais creditado na carteira com sucesso", protocol.CarteiraUsuario{
+		UsuarioID:    usuarioID,
+		ChavePublica: chaves.ChavePublica,
+		Saldo:        ctxSrv.cadeia.ObterSaldo(chaves.ChavePublica),
+		NonceAtual:   ctxSrv.cadeia.ObterNonce(chaves.ChavePublica),
+	})
+}
+
+func tratarSacarTokens(
+	requisicao protocol.Requisicao,
+	ctxSrv *contextoServidor,
+	usuarioID string,
+) protocol.Resposta {
+	if ctxSrv.consenso == nil || ctxSrv.cadeia == nil {
+		return respostaErro(requisicao.ID, "ledger_indisponivel", "ledger não inicializado neste servidor")
+	}
+
+	var dados protocol.SacarTokens
+	if err := protocol.DecodificarEstrito(requisicao.Dados, &dados); err != nil {
+		return respostaErro(requisicao.ID, "dados_invalidos", "dados de saque inválidos")
+	}
+	if dados.Valor <= 0 {
+		return respostaErro(requisicao.ID, "valor_invalido", "o valor do saque deve ser positivo")
+	}
+
+	chaves, err := ctxSrv.usuarios.ObterChaves(usuarioID)
+	if err != nil {
+		return respostaErro(requisicao.ID, "usuario_invalido", err.Error())
+	}
+
+	motivo := strings.TrimSpace(dados.Motivo)
+	if motivo == "" {
+		motivo = "saque"
+	}
+
+	payloadBytes, err := json.Marshal(ledger.PayloadSaque{
+		Origem: chaves.ChavePublica,
+		Valor:  dados.Valor,
+		Motivo: motivo,
+	})
+	if err != nil {
+		return respostaErro(requisicao.ID, "erro_interno", "falha ao preparar saque")
+	}
+
+	tx := ledger.Transacao{
+		ID:        novoIDUnico("saq-" + usuarioID),
+		Tipo:      ledger.TipoSaque,
+		Origem:    chaves.ChavePublica,
+		Nonce:     ctxSrv.cadeia.ObterNonce(chaves.ChavePublica) + 1,
+		Timestamp: time.Now().Unix(),
+		Payload:   payloadBytes,
+	}
+	if err := ledger.AssinarTransacao(&tx, chaves.ChavePrivada); err != nil {
+		return respostaErro(requisicao.ID, "erro_assinatura", err.Error())
+	}
+
+	if _, err := ctxSrv.consenso.SubmeterTransacoes(context.Background(), []ledger.Transacao{tx}); err != nil {
+		return respostaErro(requisicao.ID, "saque_recusado", err.Error())
+	}
+
+	return respostaSucesso(requisicao.ID, "saque em reais realizado com sucesso", protocol.CarteiraUsuario{
 		UsuarioID:    usuarioID,
 		ChavePublica: chaves.ChavePublica,
 		Saldo:        ctxSrv.cadeia.ObterSaldo(chaves.ChavePublica),

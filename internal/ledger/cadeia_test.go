@@ -377,3 +377,60 @@ func TestPersistenciaESubstituirCadeia(t *testing.T) {
 		t.Fatal("esperava rejeicao ao tentar substituir por cadeia menor")
 	}
 }
+
+func TestSaqueValidoEInsuficiente(t *testing.T) {
+	cadeia, err := NovaCadeia("")
+	if err != nil {
+		t.Fatalf("erro ao criar cadeia: %v", err)
+	}
+
+	usuario, _ := GerarParChaves()
+	terceiro, _ := GerarParChaves()
+
+	txCred := criarTransacaoAssinada(t, "tx-dep-1", TipoCredito, usuario, 1, 1000, PayloadCredito{
+		Destino: usuario.ChavePublica,
+		Valor:   100,
+		Motivo:  "deposito",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txCred}, "empresa-a")); err != nil {
+		t.Fatalf("erro ao creditar reais: %v", err)
+	}
+
+	txSaque := criarTransacaoAssinada(t, "tx-saq-1", TipoSaque, usuario, 2, 1010, PayloadSaque{
+		Origem: usuario.ChavePublica,
+		Valor:  35,
+		Motivo: "saque pix",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txSaque}, "empresa-a")); err != nil {
+		t.Fatalf("erro no saque valido: %v", err)
+	}
+	if got := cadeia.ObterSaldo(usuario.ChavePublica); got != 65 {
+		t.Fatalf("esperado saldo 65 reais apos saque de 35, obtido %d", got)
+	}
+
+	// Saque acima do saldo deve falhar sem alterar saldo nem nonce.
+	txSaqueExcesso := criarTransacaoAssinada(t, "tx-saq-excesso", TipoSaque, usuario, 3, 1020, PayloadSaque{
+		Origem: usuario.ChavePublica,
+		Valor:  80,
+		Motivo: "saque acima do saldo",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txSaqueExcesso}, "empresa-a")); err == nil {
+		t.Fatal("esperava erro ao sacar valor maior que o saldo")
+	}
+	if got := cadeia.ObterSaldo(usuario.ChavePublica); got != 65 {
+		t.Fatalf("saldo nao deveria mudar apos saque recusado, obtido %d", got)
+	}
+	if got := cadeia.ObterNonce(usuario.ChavePublica); got != 2 {
+		t.Fatalf("nonce nao deveria mudar apos saque recusado, obtido %d", got)
+	}
+
+	// Terceiro tentando sacar da conta de outro usuario deve falhar.
+	txSaqueTerceiro := criarTransacaoAssinada(t, "tx-saq-terceiro", TipoSaque, terceiro, 1, 1030, PayloadSaque{
+		Origem: usuario.ChavePublica,
+		Valor:  10,
+		Motivo: "fraude",
+	})
+	if err := cadeia.AdicionarBloco(NovoBloco(cadeia.UltimoBloco(), []Transacao{txSaqueTerceiro}, "empresa-a")); err == nil {
+		t.Fatal("esperava erro quando terceiro tenta sacar carteira alheia")
+	}
+}

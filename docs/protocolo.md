@@ -175,16 +175,26 @@ divididos entre os motoristas se faltarem < 2h) e o status muda para `cancelada`
 ### `consultar_carteira`
 
 Dados da requisição: `{}`. Retorna `usuario_id`, `chave_publica`, `saldo` (em
-tokens/centavos) e `nonce_atual` tanto para passageiros quanto para motoristas.
+reais) e `nonce_atual` tanto para passageiros quanto para motoristas.
 
-### `depositar_tokens`
+### `depositar_tokens` (alias `depositar_reais`)
 
 ```json
-{"valor": 5000, "motivo": "deposito"}
+{"valor": 50, "motivo": "deposito"}
 ```
 
-Emite uma transação `CREDITO` submetida ao consenso do consórcio e retorna a
-carteira atualizada.
+Emite uma transação `CREDITO` em reais submetida ao consenso do consórcio e
+retorna a carteira atualizada. Disponível para passageiros e motoristas.
+
+### `sacar_tokens` (alias `sacar_reais`)
+
+```json
+{"valor": 20, "motivo": "saque"}
+```
+
+Emite uma transação `SAQUE` em reais assinada pelo titular, validada por saldo
+suficiente no consenso do consórcio, debitando o valor e retornando a carteira
+atualizada. Disponível para passageiros e motoristas.
 
 ### `concluir_viagem`
 
