@@ -366,7 +366,7 @@ Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem prec
 | [`cmd/driver-client/main.go`](cmd/driver-client/main.go) | Terminal do motorista: publicação, consulta e cancelamento de caronas, consulta de carteira/saldo e registro/consulta de reputação (avaliações, `NO_SHOW` e denúncias). |
 | [`cmd/auditor-client/main.go`](cmd/auditor-client/main.go) | Ferramenta independente de auditoria (via menu interativo ou flags CLI `-resumo`, `-reserva`, `-chave`). |
 | [`cmd/simulator/main.go`](cmd/simulator/main.go) | Simulador autônomo de carga concorrente integrando 2PC, consenso, *escrow*, conservação de tokens e recuperação pós-falha entre 3 empresas. |
-| [`docs/api_rest.md`](docs/api_rest.md) e [`docs/protocolo.md`](docs/protocolo.md) | Especificações técnicas completas dos contratos REST interempresas e TCP cliente-servidor. |
+| [`docs/Blockchain.md`](docs/Blockchain.md), [`docs/api_rest.md`](docs/api_rest.md) e [`docs/protocolo.md`](docs/protocolo.md) | Especificações técnicas completas da blockchain/consenso, contratos REST interempresas e protocolo TCP cliente-servidor. |
 
 ### 9.2 Gráficos de Funcionamento e Resultados do Simulador
 
