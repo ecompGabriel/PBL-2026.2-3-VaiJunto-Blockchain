@@ -28,11 +28,18 @@ func main() {
 		return
 	}
 
+	executarMenuMotorista(leitor, cliente)
+}
+
+func executarMenuMotorista(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 	for {
 		fmt.Println("\nVaiJunto - Motorista")
 		fmt.Println("1 - Publicar carona")
 		fmt.Println("2 - Consultar caronas e passageiros")
 		fmt.Println("3 - Cancelar carona")
+		fmt.Println("4 - Consultar carteira e saldo")
+		fmt.Println("5 - Avaliar passageiro / registrar ausência ou denúncia")
+		fmt.Println("6 - Consultar reputação de usuário")
 		fmt.Println("0 - Sair")
 
 		opcao := lerTexto(leitor, "Escolha: ")
@@ -43,6 +50,12 @@ func main() {
 			consultarCaronas(cliente)
 		case "3":
 			cancelarCarona(leitor, cliente)
+		case "4":
+			consultarCarteira(cliente)
+		case "5":
+			registrarReputacao(leitor, cliente)
+		case "6":
+			consultarReputacao(leitor, cliente)
 		case "0":
 			fmt.Println("Até logo!")
 			return
@@ -202,6 +215,133 @@ func cancelarCarona(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
 	}
 
 	fmt.Println(resposta.Mensagem)
+}
+
+func consultarCarteira(cliente *clienttcp.Cliente) {
+	// Consulta na blockchain o saldo acumulado pelo motorista e sua chave publica.
+	var carteira protocol.CarteiraUsuario
+	resposta, err := cliente.Enviar("consultar_carteira", struct{}{}, &carteira)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Consulta de carteira recusada:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Printf("\nCarteira de %s\n", carteira.UsuarioID)
+	fmt.Printf("Chave pública: %s\n", carteira.ChavePublica)
+	fmt.Printf("Saldo disponível: R$ %d,%02d (%d tokens)\n", carteira.Saldo/100, carteira.Saldo%100, carteira.Saldo)
+	fmt.Printf("Nonce atual: %d\n", carteira.NonceAtual)
+}
+
+func registrarReputacao(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	// Permite ao motorista avaliar o passageiro, registrar ausencia (NO_SHOW) ou denuncia na blockchain.
+	idReserva := lerTexto(leitor, "ID da reserva: ")
+	fmt.Println("Tipo de registro: 1 - Avaliação (nota 1 a 5) | 2 - Ausência no embarque (NO_SHOW) | 3 - Denúncia")
+	tipoOpcao := lerTexto(leitor, "Escolha o tipo: ")
+
+	var categoria string
+	var nota int
+	switch tipoOpcao {
+	case "1":
+		categoria = "AVALIACAO"
+		nota = lerInteiroIntervalo(leitor, "Nota (1 a 5): ", 1, 5)
+	case "2":
+		categoria = "NO_SHOW"
+	case "3":
+		categoria = "DENUNCIA"
+	default:
+		fmt.Println("Tipo inválido.")
+		return
+	}
+
+	alvo := lerTextoOpcional(leitor, "ID ou chave pública do passageiro (Enter para identificar pela reserva): ")
+	comentario := lerTextoOpcional(leitor, "Comentário/motivo: ")
+
+	req := protocol.RegistrarReputacao{
+		IDReserva:  idReserva,
+		Categoria:  categoria,
+		Nota:       nota,
+		Comentario: comentario,
+	}
+	if len(alvo) == 64 {
+		req.AlvoPubKey = alvo
+	} else if alvo != "" {
+		req.AlvoUsuarioID = alvo
+	}
+
+	resposta, err := cliente.Enviar("registrar_reputacao", req, nil)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Registro recusado:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Println(resposta.Mensagem)
+}
+
+func consultarReputacao(leitor *bufio.Reader, cliente *clienttcp.Cliente) {
+	// Consulta o historico publico e imutavel de avaliacoes, ausencias e denuncias no ledger.
+	alvo := lerTextoOpcional(leitor, "ID ou chave pública do usuário (Enter para consultar sua própria reputação): ")
+	req := protocol.ConsultarReputacao{}
+	if len(alvo) == 64 {
+		req.ChavePublica = alvo
+	} else if alvo != "" {
+		req.UsuarioID = alvo
+	}
+
+	var resumo protocol.ResumoReputacao
+	resposta, err := cliente.Enviar("consultar_reputacao", req, &resumo)
+	if err != nil {
+		fmt.Println("Erro de comunicação:", err)
+		return
+	}
+	if !resposta.Sucesso {
+		fmt.Println("Consulta recusada:", resposta.Mensagem)
+		return
+	}
+
+	fmt.Printf("\nReputação Pública (%s)\n", abreviarChave(resumo.ChavePublica))
+	fmt.Printf("Avaliações: %d | Nota média: %.2f\n", resumo.TotalAvaliacoes, resumo.MediaNotas)
+	fmt.Printf("Ausências (NO_SHOW): %d | Cancelamentos tardios: %d | Denúncias: %d\n",
+		resumo.TotalAusencias, resumo.TotalCancelamentosTardios, resumo.TotalDenuncias)
+	for _, r := range resumo.Registros {
+		fmt.Printf("- [Bloco #%d por %s] %s | Reserva: %s | Nota: %d | %s\n",
+			r.BlocoIndex, r.EmpresaPropositora, r.Categoria, r.ReservaID, r.Nota, r.Comentario)
+	}
+}
+
+func lerTextoOpcional(leitor *bufio.Reader, pergunta string) string {
+	fmt.Print(pergunta)
+	texto, err := leitor.ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(texto)
+}
+
+func lerInteiroIntervalo(leitor *bufio.Reader, pergunta string, min, max int) int {
+	for {
+		texto := lerTexto(leitor, pergunta)
+		valor, err := strconv.Atoi(texto)
+		if err != nil || valor < min || valor > max {
+			fmt.Printf("Digite um número inteiro entre %d e %d.\n", min, max)
+			continue
+		}
+		return valor
+	}
+}
+
+func abreviarChave(chave string) string {
+	if len(chave) <= 16 {
+		return chave
+	}
+	return chave[:8] + "..." + chave[len(chave)-8:]
 }
 
 func lerTexto(leitor *bufio.Reader, pergunta string) string {

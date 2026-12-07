@@ -55,8 +55,9 @@ Resposta:
 ```
 
 Os perfis permitidos são `motorista` e `passageiro`. O servidor gera um salt
-aleatório e armazena somente SHA-256 de `salt + senha`. O cadastro fica em
-memória.
+aleatório, armazena somente SHA-256 de `salt + senha` e gera/persiste o par de
+chaves **Ed25519** (`chave_publica` e `chave_privada`) que identifica a carteira
+e a reputação do usuário na blockchain do consórcio.
 
 ### `iniciar_sessao`
 
@@ -164,8 +165,71 @@ incluindo status `confirmada` ou `cancelada`.
 {"id_reserva": "reserva-a1b2"}
 ```
 
-Somente o dono pode cancelar. Os assentos são devolvidos a todos os trechos e o
-status muda para `cancelada`. Uma segunda tentativa é rejeitada.
+Somente o dono pode cancelar. Os assentos são devolvidos a todos os trechos, a
+transação `CANCELAMENTO` aplica na própria rede a regra do consórcio (100% de
+reembolso se faltarem >= 2h ou se o motorista cancelar; 80% ao passageiro e 20%
+divididos entre os motoristas se faltarem < 2h) e o status muda para `cancelada`.
+
+## Operações da Blockchain (Problema 3)
+
+### `consultar_carteira`
+
+Dados da requisição: `{}`. Retorna `usuario_id`, `chave_publica`, `saldo` (em
+tokens/centavos) e `nonce_atual` tanto para passageiros quanto para motoristas.
+
+### `depositar_tokens`
+
+```json
+{"valor": 5000, "motivo": "deposito"}
+```
+
+Emite uma transação `CREDITO` submetida ao consenso do consórcio e retorna a
+carteira atualizada.
+
+### `concluir_viagem`
+
+```json
+{"id_reserva": "reserva-a1b2"}
+```
+
+Exclusiva do passageiro titular da reserva: assina e submete `ESCROW_RELEASE`,
+distribuindo de forma atômica os valores comprometidos aos motoristas de todos
+os trechos.
+
+### `registrar_reputacao`
+
+```json
+{
+  "id_reserva": "reserva-a1b2",
+  "alvo_usuario_id": "mot-1",
+  "categoria": "AVALIACAO",
+  "nota": 5,
+  "comentario": "viagem excelente"
+}
+```
+
+Aceita `AVALIACAO` (nota 1 a 5, exigindo viagem concluída), `NO_SHOW` e
+`DENUNCIA`, validando criptograficamente a participação de autor e alvo na
+reserva informada. Disponível para passageiros e motoristas.
+
+### `consultar_reputacao`
+
+```json
+{"usuario_id": "mot-1"}
+```
+
+Pode consultar por `usuario_id`, `chave_publica` ou vazio (própria reputação),
+retornando nota média, contadores de ocorrências e lista de registros com índice
+do bloco e empresa propositora.
+
+### `auditar_ledger`
+
+```json
+{"reserva_id": "reserva-a1b2"}
+```
+
+Retorna altura, último hash, integridade da cadeia, quórum ativo e detalhes de
+escrow/saldo/ocorrências auditados diretamente nos blocos.
 
 ## Erros principais
 

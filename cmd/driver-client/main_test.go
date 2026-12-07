@@ -1,8 +1,16 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"vaijunto/internal/clienttcp"
+	"vaijunto/internal/protocol"
 )
 
 func TestConverterReaisParaCentavos(t *testing.T) {
@@ -68,5 +76,115 @@ func TestValidarHorarioFuturo(t *testing.T) {
 	err = validarHorarioFuturo("2026-09-15T11:00:00Z", agora)
 	if err == nil {
 		t.Error("esperava erro para horário no passado")
+	}
+}
+
+func TestOperacoesBlockchainMotorista(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("erro ao abrir listener TCP: %v", err)
+	}
+
+	var mu sync.Mutex
+	var operacoes []string
+	var reputacoesEnviadas []protocol.RegistrarReputacao
+	pubKey64 := strings.Repeat("cd", 32)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		dec := json.NewDecoder(conn)
+		enc := json.NewEncoder(conn)
+		for {
+			var req protocol.Requisicao
+			if err := dec.Decode(&req); err != nil {
+				return
+			}
+			mu.Lock()
+			operacoes = append(operacoes, req.Operacao)
+			mu.Unlock()
+
+			resp := protocol.Resposta{
+				Versao:  protocol.VersaoAtual,
+				ID:      req.ID,
+				Sucesso: true,
+			}
+
+			switch req.Operacao {
+			case "consultar_carteira":
+				dados, _ := json.Marshal(protocol.CarteiraUsuario{
+					UsuarioID:    "mot-1",
+					ChavePublica: pubKey64,
+					Saldo:        3500,
+					NonceAtual:   2,
+				})
+				resp.Dados = dados
+			case "registrar_reputacao":
+				var rr protocol.RegistrarReputacao
+				_ = json.Unmarshal(req.Dados, &rr)
+				mu.Lock()
+				reputacoesEnviadas = append(reputacoesEnviadas, rr)
+				mu.Unlock()
+				resp.Mensagem = "ocorrencia registrada no ledger"
+			case "consultar_reputacao":
+				dados, _ := json.Marshal(protocol.ResumoReputacao{
+					ChavePublica:    pubKey64,
+					TotalAvaliacoes: 2,
+					MediaNotas:      4.5,
+				})
+				resp.Dados = dados
+			}
+
+			if err := enc.Encode(resp); err != nil {
+				return
+			}
+		}
+	}()
+
+	t.Cleanup(func() {
+		ln.Close()
+		wg.Wait()
+	})
+
+	t.Setenv("VAIJUNTO_SERVER", ln.Addr().String())
+	cliente, err := clienttcp.Conectar()
+	if err != nil {
+		t.Fatalf("erro ao conectar cliente mock: %v", err)
+	}
+	defer cliente.Fechar()
+
+	// Fluxo do menu:
+	// 4 (carteira) -> 5 (avaliacao nota 5) -> 5 (NO_SHOW) -> 6 (consultar propria reputacao) -> 0 (sair)
+	entradas := strings.Join([]string{
+		"4",
+		"5", "res-10", "1", "5", "pass-1", "passageiro pontual",
+		"5", "res-11", "2", "", "nao compareceu no embarque",
+		"6", "",
+		"0",
+	}, "\n") + "\n"
+
+	executarMenuMotorista(bufio.NewReader(strings.NewReader(entradas)), cliente)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(operacoes) != 4 {
+		t.Fatalf("esperava 4 operacoes enviadas ao servidor, obtido %d: %v", len(operacoes), operacoes)
+	}
+	if len(reputacoesEnviadas) != 2 {
+		t.Fatalf("esperava 2 registros de reputacao, obtido %d", len(reputacoesEnviadas))
+	}
+	if reputacoesEnviadas[0].Categoria != "AVALIACAO" || reputacoesEnviadas[0].Nota != 5 || reputacoesEnviadas[0].AlvoUsuarioID != "pass-1" {
+		t.Fatalf("primeira reputacao inesperada: %+v", reputacoesEnviadas[0])
+	}
+	if reputacoesEnviadas[1].Categoria != "NO_SHOW" || reputacoesEnviadas[1].IDReserva != "res-11" {
+		t.Fatalf("segunda reputacao inesperada: %+v", reputacoesEnviadas[1])
 	}
 }

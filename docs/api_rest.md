@@ -1,4 +1,4 @@
-# Especificação da API REST — Consórcio VaiJunto (Problema 2)
+# Especificação da API REST — Consórcio VaiJunto (Problema 3)
 
 Este documento descreve o contrato da API REST para a comunicação entre os servidores das empresas independentes do consórcio VaiJunto.
 
@@ -36,7 +36,9 @@ Este documento descreve o contrato da API REST para a comunicação entre os ser
     "assentos_disponiveis": 3,
     "preco_centavos": 2000,
     "horario_saida": "2026-10-30T08:00:00Z",
-    "horario_chegada": "2026-10-30T09:30:00Z"
+    "horario_chegada": "2026-10-30T09:30:00Z",
+    "motorista_id": "mot-1",
+    "motorista_pub_key": "a1b2c3..."
   }
 ]
 ```
@@ -112,6 +114,19 @@ Este documento descreve o contrato da API REST para a comunicação entre os ser
   "mensagem": "transação cancelada"
 }
 ```
+
+---
+
+### 2.5 Endpoints de Consenso e Auditoria da Blockchain
+
+No Problema 3, cada servidor expõe também as rotas do livro-razão distribuído e do consenso em duas fases:
+
+- **`GET /api/v1/ledger/status`:** Retorna `empresa_id`, `chave_publica`, `altura`, `ultimo_hash`, `total_transacoes`, `integra` e `modo_somente_leitura`.
+- **`GET /api/v1/ledger/blocos`:** Retorna o array completo `[]ledger.Bloco` (Bloco 0 até o topo) para sincronização entre pares e verificação criptográfica independente pelo `auditor-client`.
+- **`POST /api/v1/ledger/propor`:** Fase 1 (*Prepare*) do consenso de blocos (`PropostaBlocoRequest`), onde o nó receptor valida encadeamento, assinaturas Ed25519, saldos e regras de negócio via `ValidarPropostaBloco`, respondendo `VotoBlocoResponse` (`aprovado: true/false`).
+- **`POST /api/v1/ledger/confirmar`:** Fase 2 (*Commit*) do consenso (`ConfirmacaoBlocoRequest`), efetivando o bloco aprovado pelo quórum de maioria (`2/3`) via `AdicionarBloco`.
+- **`POST /api/v1/ledger/abortar`:** Descarta uma proposta pendente caso o quórum não tenha sido atingido.
+- **`GET /api/v1/ledger/reputacao?chave=<pub_key>` (ou `?reserva=<id>`):** Consulta pública do resumo e histórico imutável de avaliações, ausências (`NO_SHOW`), cancelamentos tardios e denúncias diretamente dos blocos.
 
 ---
 

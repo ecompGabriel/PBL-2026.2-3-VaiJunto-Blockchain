@@ -1,6 +1,7 @@
 # VaiJunto — Problema 3: Consórcio de Caronas Descentralizado com Blockchain
 
-Relatório técnico e documentação de produto da disciplina **TEC502 (Concorrência e Conectividade)** — Universidade Estadual de Feira de Santana (UEFS).
+Relatório técnico e documentação de produto da disciplina **TEC502 (Concorrência e Conectividade)** — Universidade Estadual de Feira de Santana (UEFS).  
+**Autores:** Gabriel Oliveira de Freitas e Arthur de Andrade Souza
 
 Evolução da arquitetura distribuída do Problema 2 para um sistema com **livro-razão distribuído (*blockchain* permissionada de consórcio)**, garantindo pagamentos atômicos multiempresa via *escrow*, emissão e posse criptográfica de créditos digitais (*tokens*), prevenção de gasto duplo, aplicação automática de regras de cancelamento na rede, reputação pública imutável vinculada ao usuário e auditoria independente sem servidor central.
 
@@ -337,9 +338,9 @@ Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem prec
 | [`internal/protocol/message.go`](internal/protocol/message.go) | Mensagens JSON do protocolo TCP (incluindo `depositar_tokens`, `consultar_carteira`, `concluir_viagem`, `registrar_reputacao`, `consultar_reputacao` e `auditar_ledger`). |
 | [`cmd/server/main.go`](cmd/server/main.go) | Servidor Dual-Stack de cada empresa integrando catálogo, usuários, 2PC, consenso e blockchain, com recuperação automática caso o arquivo de ledger local tenha sido corrompido. |
 | [`cmd/passenger-client/main.go`](cmd/passenger-client/main.go) | Terminal do passageiro: busca (exibindo nota média dos motoristas), reserva com *escrow*, carteira/depósito, conclusão de viagem, avaliações/denúncias e consulta de reputação. |
-| [`cmd/driver-client/main.go`](cmd/driver-client/main.go) | Terminal do motorista: publicação, consulta e cancelamento de caronas *(e carteira/reputação do motorista)*. |
+| [`cmd/driver-client/main.go`](cmd/driver-client/main.go) | Terminal do motorista: publicação, consulta e cancelamento de caronas, consulta de carteira/saldo e registro/consulta de reputação (avaliações, `NO_SHOW` e denúncias). |
 | [`cmd/auditor-client/main.go`](cmd/auditor-client/main.go) | Ferramenta independente de auditoria (via menu interativo ou flags CLI `-resumo`, `-reserva`, `-chave`). |
-| [`cmd/simulator/main.go`](cmd/simulator/main.go) | Simulador de carga concorrente no consórcio. |
+| [`cmd/simulator/main.go`](cmd/simulator/main.go) | Simulador autônomo de carga concorrente integrando 2PC, consenso, *escrow*, conservação de tokens e recuperação pós-falha entre 3 empresas. |
 
 ---
 
@@ -378,6 +379,10 @@ docker compose run --rm auditor-client
 docker compose run --rm auditor-client -resumo
 docker compose run --rm auditor-client -reserva <ID_DA_RESERVA>
 docker compose run --rm auditor-client -chave <CHAVE_PUBLICA_HEX>
+
+# Simulador autônomo de carga concorrente com Blockchain:
+docker compose run --rm simulator
+go run ./cmd/simulator -passageiros 30
 ```
 
 ### 10.3 Executar em 3 Computadores Distintos no Laboratório (1 Empresa por Máquina)
@@ -450,6 +455,7 @@ Cobertura dos principais cenários exigidos no barema:
 - **Consenso, falha de nós, modo somente leitura e ressincronização (`internal/consorcio/consenso_test.go`):** `TestConsenso3ServidoresEQuorum2De3`, `TestToleranciaAFalha1NoEModoSomenteLeituraCom1De3`, `TestSincronizacaoPosQuedaMaiorVolume`, `Test2PCComEscrowEntrePrepareECommitERollbackSeSemSaldo`
 - **Adulteração de histórico e rejeição automática (`internal/ledger/bloco_test.go`, `internal/consorcio/consenso_test.go` e `cmd/auditor-client/main_test.go`):** `TestValidarCadeiaDetectaAdulteracao`, `TestRejeicaoAutomaticaDeHistoricoAdulterado`, `TestAuditarRedeDetectaNoAdulteradoENoOffline`
 - **Reputação entre empresas e anti-duplicidade (`internal/ledger/reputacao_test.go`):** `TestConsultarReputacaoEHistoricoEntreEmpresas`, `TestValidarAvaliacaoNaCadeiaEBloqueioDuplicidade`, `TestCancelamentoTardioContabilizadoNaReputacao`
+- **Simulação sob carga concorrente, conservação de tokens e recuperação (`cmd/simulator/main_test.go`):** `TestSimuladorComprovandoAusenciaDeOverbookingESaldoExato`, `TestSimuladorComInjecaoDeFalhasERecuperacaoBlockchain`
 
 ### 10.5 Roteiro para Simular Queda de Nó e Adulteração na Arguição
 1. **Interrupção de 1 nó (continuidade com quórum 2/3):**
