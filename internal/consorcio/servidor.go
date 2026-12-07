@@ -309,7 +309,13 @@ func (s *ServidorConsorcio) tratarLedgerReputacao(w http.ResponseWriter, r *http
 
 	w.Header().Set("Content-Type", "application/json")
 	pubKey := strings.TrimSpace(r.URL.Query().Get("pub_key"))
+	if pubKey == "" {
+		pubKey = strings.TrimSpace(r.URL.Query().Get("chave"))
+	}
 	reservaID := strings.TrimSpace(r.URL.Query().Get("reserva_id"))
+	if reservaID == "" {
+		reservaID = strings.TrimSpace(r.URL.Query().Get("reserva"))
+	}
 
 	if pubKey != "" {
 		resumo, err := ledger.ConsultarReputacao(s.consenso.cadeia, pubKey)

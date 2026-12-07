@@ -23,6 +23,24 @@ Evolução da arquitetura distribuída do Problema 2 para um sistema com **livro
 
 ---
 
+### Rastreabilidade dos Itens do Barema
+
+| # | Item do Barema | Seção do Relatório | Principais Arquivos no Código |
+| :-: | :--- | :--- | :--- |
+| 1 | **Arquitetura e Plataforma** | [Seções 2 e 3](#2-fundamentação-teórica-o-que-é-blockchain-e-conceitos-adotados) | `cmd/server/main.go`, `internal/consorcio/servidor.go` |
+| 2 | **Consenso e Disponibilidade** | [Seção 5](#5-consenso-disponibilidade-e-tolerância-a-adulterações) | `internal/consorcio/consenso.go`, `consenso_test.go` |
+| 3 | **Imutabilidade e Adulteração** | [Seções 4 e 5.2](#4-estrutura-criptográfica-e-diagramas-inspirados-no-artigo-do-bitcoin) | `internal/ledger/bloco.go`, `internal/consorcio/consenso.go` |
+| 4 | **Moeda Digital e Gasto Duplo** | [Seção 6.1](#61-emissão-da-moeda-digital-token-e-prevenção-de-gasto-duplo) | `internal/ledger/transacao.go`, `internal/ledger/cadeia.go` |
+| 5 | **Pagamento do Itinerário** | [Seção 6.2](#62-integração-2pc--blockchain-pagamento-atômico-do-itinerário) | `internal/consorcio/transacao.go`, `internal/ledger/cadeia.go` |
+| 6 | **Regras de Cancelamento** | [Seção 6.3](#63-ciclo-de-vida-do-escrow-e-regras-de-cancelamento-pela-rede) | `internal/ledger/cadeia.go`, `cmd/server/main.go` |
+| 7 | **Reputação** | [Seção 7.2](#72-registro-público-e-portátil-entre-empresas) | `internal/ledger/reputacao.go`, `reputacao_test.go` |
+| 8 | **Identidade e Assinatura** | [Seções 4.1 e 7.1](#71-identidades-e-chaves-privadas) | `internal/ledger/assinatura.go`, `internal/auth/usuarios.go` |
+| 9 | **Auditoria** | [Seção 8](#8-auditoria-independente-do-consórcio) | `cmd/auditor-client/main.go`, `main_test.go` |
+| 10 | **Testes e Gráficos** | [Seções 9.2 e 10.4](#104-suíte-de-testes-automatizados--race) | `*_test.go` em todos os pacotes + `cmd/simulator/` |
+| 11 | **Emulação (Docker e Lab)** | [Seções 10.1 a 10.5](#101-mapeamento-de-portas-e-volumes-1-máquina-local) | `Dockerfile`, `docker-compose.yml` |
+
+---
+
 ## 1. Contexto e Motivação
 
 Na versão anterior do sistema (Problema 2), as empresas do consórcio (**Empresa A**, **Empresa B** e **Empresa C**) já cooperavam para publicar trechos de carona e confirmar reservas multiempresa de forma atômica por meio de *Two-Phase Commit* (2PC). Contudo, dois problemas críticos de confiança surgiram com a operação financeira e a reputação:
@@ -324,6 +342,8 @@ Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem prec
 
 ## 9. Explicação Detalhada do Código e Estrutura de Diretórios
 
+### 9.1 Mapa dos Pacotes e Arquivos
+
 | Pacote / Arquivo | Responsabilidade no Projeto |
 | :--- | :--- |
 | [`internal/ledger/assinatura.go`](internal/ledger/assinatura.go) | Geração de pares Ed25519, assinatura e verificação de bytes e transações. |
@@ -334,13 +354,65 @@ Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem prec
 | [`internal/consorcio/consenso.go`](internal/consorcio/consenso.go) | [`MotorConsenso`](internal/consorcio/consenso.go): votação de blocos em duas fases, cálculo de quórum de maioria, modo somente leitura (`ErrQuorumInsuficiente`), verificação local/remota anti-adulteração e ressincronização pós-queda (`SincronizarComRede`). |
 | [`internal/consorcio/servidor.go`](internal/consorcio/servidor.go) | API REST das empresas: busca de trechos com chaves dos motoristas (`/api/v1/trechos`), 2PC (`/api/v1/transacoes/*`) e consenso/auditoria (`/api/v1/ledger/status`, `blocos`, `propor`, `confirmar`, `abortar`, `reputacao`). |
 | [`internal/consorcio/transacao.go`](internal/consorcio/transacao.go) | Coordenador 2PC integrado à blockchain (`ReservarItinerarioComEscrow`), garantindo gravação de `ESCROW_LOCK` entre o *Prepare* e o *Commit* dos assentos. |
+| [`internal/consorcio/cliente.go`](internal/consorcio/cliente.go) e [`dto.go`](internal/consorcio/dto.go) | Cliente HTTP tolerante a falhas de parceiros e DTOs para transporte de trechos (com `motorista_id` e `motorista_pub_key`) e transações. |
+| [`internal/store/caronas.go`](internal/store/caronas.go) | Catálogo local com exclusão mútua granular (mutex por trecho), controle de *leases* (TTL) na Fase 1 do 2PC e persistência JSON. |
+| [`internal/search/itinerarios.go`](internal/search/itinerarios.go) | Algoritmo DFS com *backtracking* combinando trechos locais e remotos respeitando conexão mínima de 30 minutos. |
+| [`internal/domain/`](internal/domain/) | Entidades `Carona`, `Trecho`, `Reserva` e `Itinerario`. |
 | [`internal/auth/usuarios.go`](internal/auth/usuarios.go) | Cadastro e autenticação local (salt + SHA-256) e geração/persistência do par de chaves Ed25519 de cada usuário. |
-| [`internal/protocol/message.go`](internal/protocol/message.go) | Mensagens JSON do protocolo TCP (incluindo `depositar_tokens`, `consultar_carteira`, `concluir_viagem`, `registrar_reputacao`, `consultar_reputacao` e `auditar_ledger`). |
+| [`internal/protocol/message.go`](internal/protocol/message.go) e [`internal/clienttcp/client.go`](internal/clienttcp/client.go) | Mensagens JSON estritas do protocolo TCP (`depositar_tokens`, `consultar_carteira`, `concluir_viagem`, `registrar_reputacao`, `consultar_reputacao`, `auditar_ledger`) e cliente TCP compartilhado. |
+| [`internal/config/config.go`](internal/config/config.go) | Leitura e validação de `VAIJUNTO_EMPRESA_ID`, portas e lista de parceiros do consórcio. |
 | [`cmd/server/main.go`](cmd/server/main.go) | Servidor Dual-Stack de cada empresa integrando catálogo, usuários, 2PC, consenso e blockchain, com recuperação automática caso o arquivo de ledger local tenha sido corrompido. |
 | [`cmd/passenger-client/main.go`](cmd/passenger-client/main.go) | Terminal do passageiro: busca (exibindo nota média dos motoristas), reserva com *escrow*, carteira/depósito, conclusão de viagem, avaliações/denúncias e consulta de reputação. |
 | [`cmd/driver-client/main.go`](cmd/driver-client/main.go) | Terminal do motorista: publicação, consulta e cancelamento de caronas, consulta de carteira/saldo e registro/consulta de reputação (avaliações, `NO_SHOW` e denúncias). |
 | [`cmd/auditor-client/main.go`](cmd/auditor-client/main.go) | Ferramenta independente de auditoria (via menu interativo ou flags CLI `-resumo`, `-reserva`, `-chave`). |
 | [`cmd/simulator/main.go`](cmd/simulator/main.go) | Simulador autônomo de carga concorrente integrando 2PC, consenso, *escrow*, conservação de tokens e recuperação pós-falha entre 3 empresas. |
+| [`docs/api_rest.md`](docs/api_rest.md) e [`docs/protocolo.md`](docs/protocolo.md) | Especificações técnicas completas dos contratos REST interempresas e TCP cliente-servidor. |
+
+### 9.2 Gráficos de Funcionamento e Resultados do Simulador
+
+Em execução real do simulador autônomo (`go run ./cmd/simulator -passageiros 30`), **30 passageiros concorrentes** (cada um com 2.500 tokens depositados em lote no Bloco 1, totalizando **75.000 tokens emitidos**) disputam simultaneamente as **5 vagas** de um itinerário multiempresa (`Cidade1 -> Cidade2` pela Empresa A por 1.000 tokens + `Cidade2 -> Cidade3` pela Empresa B por 1.500 tokens), concluem as viagens e avaliam o motorista:
+
+```text
+==================================================
+RELATÓRIO DO SIMULADOR DE CARGA E BLOCKCHAIN (Problema 3)
+==================================================
+Passageiros Simultâneos: 30
+Total de Reservas Tentadas: 30
+Reservas Confirmadas (2PC + Escrow): 5
+Reservas Abortadas / Sem Vagas: 25
+Altura Final da Blockchain: 12 blocos
+Repasse Motorista A (Empresa A): 5000 tokens (R$ 50,00)
+Repasse Motorista B (Empresa B): 7500 tokens (R$ 75,00)
+Conservação Exata de Tokens: true
+Consistência das 3 Cadeias do Consórcio: true
+Tempo de Execução: 413.65879ms
+==================================================
+```
+
+#### Distribuição de Tokens após Conclusão das 5 Viagens (Conservação de 75.000 Tokens)
+```mermaid
+xychart-beta
+    title "Conservacao Exata de 75000 Tokens na Blockchain"
+    x-axis ["Emitido Total", "Saldo Passageiros", "Motorista A (Emp A)", "Motorista B (Emp B)"]
+    y-axis "Tokens (centavos)" 0 --> 80000
+    bar [75000, 62500, 5000, 7500]
+```
+
+#### Comportamento de Disponibilidade e Concorrência (30 Requisições Simultâneas vs. Quórum)
+```mermaid
+xychart-beta
+    title "Resultado das 30 Disputas Concorrentes por 5 Vagas (2PC + Escrow)"
+    x-axis ["Tentativas", "Confirmadas (Escrow+Release)", "Abortadas (Rollback 2PC)"]
+    y-axis "Quantidade de Reservas" 0 --> 32
+    bar [30, 5, 25]
+```
+
+| Cenário de Nós Ativos no Consórcio | Quórum Necessário | Operações de Leitura (Saldo, Blocos, Reputação) | Operações de Escrita (Depósito, Escrow, Avaliação) | Comportamento da Rede |
+| :---: | :---: | :---: | :---: | :--- |
+| **3 de 3 servidores ativos** | `2` | Permitidas | Permitidas (`3/3`) | Operação normal com replicação total em tempo real. |
+| **2 de 3 servidores ativos (1 queda)** | `2` | Permitidas | Permitidas (`2/3`) | Tolerância a falha de 1 nó; quando o 3º retorna, ressincroniza pela cadeia íntegra de maior volume. |
+| **1 de 3 servidores ativos (2 quedas)** | `2` | Permitidas | Bloqueadas (`ErrQuorumInsuficiente`) | **Modo somente leitura** para impedir *split-brain* e inconsistência financeira. |
+| **1 nó adulterado + 2 íntegros** | `2` | Permitidas nos nós íntegros | Permitidas apenas entre os `2/3` íntegros | Propostas e cadeias do nó adulterado são rejeitadas automaticamente e apontadas pelo `auditor-client`. |
 
 ---
 
