@@ -23,24 +23,6 @@ Evolução da arquitetura distribuída do Problema 2 para um sistema com **livro
 
 ---
 
-### Rastreabilidade dos Itens do Barema
-
-| # | Item do Barema | Seção do Relatório | Principais Arquivos no Código |
-| :-: | :--- | :--- | :--- |
-| 1 | **Arquitetura e Plataforma** | [Seções 2 e 3](#2-fundamentação-teórica-o-que-é-blockchain-e-conceitos-adotados) | `cmd/server/main.go`, `internal/consorcio/servidor.go` |
-| 2 | **Consenso e Disponibilidade** | [Seção 5](#5-consenso-disponibilidade-e-tolerância-a-adulterações) | `internal/consorcio/consenso.go`, `consenso_test.go` |
-| 3 | **Imutabilidade e Adulteração** | [Seções 4 e 5.2](#4-estrutura-criptográfica-e-diagramas-inspirados-no-artigo-do-bitcoin) | `internal/ledger/bloco.go`, `internal/consorcio/consenso.go` |
-| 4 | **Moeda Digital e Gasto Duplo** | [Seção 6.1](#61-emissão-da-moeda-digital-token-e-prevenção-de-gasto-duplo) | `internal/ledger/transacao.go`, `internal/ledger/cadeia.go` |
-| 5 | **Pagamento do Itinerário** | [Seção 6.2](#62-integração-2pc--blockchain-pagamento-atômico-do-itinerário) | `internal/consorcio/transacao.go`, `internal/ledger/cadeia.go` |
-| 6 | **Regras de Cancelamento** | [Seção 6.3](#63-ciclo-de-vida-do-escrow-e-regras-de-cancelamento-pela-rede) | `internal/ledger/cadeia.go`, `cmd/server/main.go` |
-| 7 | **Reputação** | [Seção 7.2](#72-registro-público-e-portátil-entre-empresas) | `internal/ledger/reputacao.go`, `reputacao_test.go` |
-| 8 | **Identidade e Assinatura** | [Seções 4.1 e 7.1](#71-identidades-e-chaves-privadas) | `internal/ledger/assinatura.go`, `internal/auth/usuarios.go` |
-| 9 | **Auditoria** | [Seção 8](#8-auditoria-independente-do-consórcio) | `cmd/auditor-client/main.go`, `main_test.go` |
-| 10 | **Testes e Gráficos** | [Seções 9.2 e 10.4](#104-suíte-de-testes-automatizados--race) | `*_test.go` em todos os pacotes + `cmd/simulator/` |
-| 11 | **Emulação (Docker e Lab)** | [Seções 10.1 a 10.5](#101-mapeamento-de-portas-e-volumes-1-máquina-local) | `Dockerfile`, `docker-compose.yml` |
-
----
-
 ## 1. Contexto e Motivação
 
 Na versão anterior do sistema (Problema 2), as empresas do consórcio (**Empresa A**, **Empresa B** e **Empresa C**) já cooperavam para publicar trechos de carona e confirmar reservas multiempresa de forma atômica por meio de *Two-Phase Commit* (2PC). Contudo, dois problemas críticos de confiança surgiram com a operação financeira e a reputação:
@@ -84,8 +66,6 @@ Optou-se por uma **implementação própria em Go puro (`go 1.26.0`)** utilizand
 
 ## 3. Arquitetura da Solução e Plataforma
 
-*(Atende ao Item 1 do Barema)*
-
 A rede é composta por **3 servidores autônomos** (`empresa-a`, `empresa-b` e `empresa-c`), executados em contêineres isolados. Cada nó opera em arquitetura **Dual-Stack** (TCP `:3080` para seus clientes locais e HTTP REST `:3090` para comunicação interempresas, consenso e auditoria) mantendo três bases locais persistentes em `/app/dados/`:
 - `<empresa>.json`: catálogo local de caronas e reservas daquela empresa;
 - `<empresa>_usuarios.json`: credenciais locais (salt + SHA-256) e par de chaves Ed25519 dos usuários;
@@ -120,8 +100,6 @@ flowchart LR
 ---
 
 ## 4. Estrutura Criptográfica e Diagramas (Inspirados no Artigo do Bitcoin)
-
-*(Atende aos Itens 3 e 8 do Barema)*
 
 No artigo original do Bitcoin (*"Bitcoin: A Peer-to-Peer Electronic Cash System"*, Satoshi Nakamoto, 2008), a autenticidade das moedas e a ordem imutável das transações apoiam-se em dois diagramas fundamentais: a **Cadeia de Assinaturas Digitais** (Figura 2) e o **Encadeamento de Blocos por Hash / Servidor de Timestamp** (Figura 3). Abaixo estão os diagramas equivalentes da arquitetura do VaiJunto:
 
@@ -179,8 +157,6 @@ Cada empresa propõe lotes de transações em blocos encadeados. Todos os nós c
 
 ## 5. Consenso, Disponibilidade e Tolerância a Adulterações
 
-*(Atende aos Itens 2 e 3 do Barema)*
-
 ### 5.1 Mecanismo de Consenso em Duas Fases e Quórum de Maioria
 O pacote `internal/consorcio/consenso.go` implementa o [`MotorConsenso`](internal/consorcio/consenso.go), que coordena a ordenação global de blocos em duas fases inspirado em protocolos de consenso permissionado por quórum de maioria simples:
 - **Fórmula de Quórum:** `QuorumMinimo = (TotalNos / 2) + 1`.
@@ -234,8 +210,6 @@ Quando um servidor volta após uma queda ou antes de propor um novo bloco, `Sinc
 ---
 
 ## 6. Moeda Digital, Gasto Duplo, Escrow Atômico e Cancelamentos
-
-*(Atende aos Itens 4, 5 e 6 do Barema)*
 
 ### 6.1 Emissão da Moeda Digital (*Token*) e Prevenção de Gasto Duplo
 - **Unidade monetária:** cada *token* representa **1 centavo de Real** (`100 tokens = R$ 1,00`), mantendo compatibilidade direta com os preços em `PrecoCentavos`.
@@ -305,8 +279,6 @@ stateDiagram-v2
 
 ## 7. Reputação Descentralizada e Identidade Criptográfica
 
-*(Atende aos Itens 7 e 8 do Barema)*
-
 ### 7.1 Identidades e Chaves Privadas
 - Ao cadastrar um usuário (`registrar_usuario` em `internal/auth/usuarios.go`), a empresa gera seu par de chaves **Ed25519** (`ledger.GerarParChaves()`), armazenado na carteira local do usuário na empresa (`dados/<empresa>_usuarios.json`), sendo a **chave pública hexadecimal** a identidade global daquele usuário na blockchain.
 - Como toda transação de valor ou reputação precisa ser assinada com a **chave privada do autor**, nenhum usuário ou empresa mal-intencionada consegue gastar créditos alheios, concluir viagem por outro passageiro ou forjar avaliações em nome de terceiros.
@@ -326,8 +298,6 @@ O módulo [`internal/ledger/reputacao.go`](internal/ledger/reputacao.go) integra
 ---
 
 ## 8. Auditoria Independente do Consórcio
-
-*(Atende ao Item 9 do Barema)*
 
 Qualquer integrante ou fiscalizador do consórcio pode auditar a rede **sem precisar de conta de cliente** utilizando o binário [`cmd/auditor-client`](cmd/auditor-client/main.go):
 - O auditor conecta-se às rotas públicas `GET /api/v1/ledger/blocos` de todos os nós configurados (`VAIJUNTO_AUDITOR_NOS`);
@@ -417,8 +387,6 @@ xychart-beta
 ---
 
 ## 10. Manual de Execução, Testes e Roteiro de Arguição
-
-*(Atende aos Itens 10 e 11 do Barema)*
 
 ### 10.1 Mapeamento de Portas e Volumes (1 Máquina Local)
 
@@ -521,7 +489,7 @@ go test -v -race -count=1 ./...
 go vet ./...
 ```
 
-Cobertura dos principais cenários exigidos no barema:
+Cobertura dos principais cenários críticos do sistema:
 - **Gasto duplo e replay (`internal/ledger/cadeia_test.go`):** `TestRejeitaReplaySaldoInsuficienteEAvaliacao`
 - **Pagamento atômico multiempresa e cancelamentos 100% vs. 80%/20% (`internal/ledger/cadeia_test.go` e `cmd/server/main_test.go`):** `TestCreditoEEscrowReleaseMultiTrecho`, `TestCancelamentoGratuitoETardio`, `TestFluxoCompletoTCPComBlockchainEscrowEReputacao`, `TestCancelamentoTCPAplicaRegraNaBlockchain`
 - **Consenso, falha de nós, modo somente leitura e ressincronização (`internal/consorcio/consenso_test.go`):** `TestConsenso3ServidoresEQuorum2De3`, `TestToleranciaAFalha1NoEModoSomenteLeituraCom1De3`, `TestSincronizacaoPosQuedaMaiorVolume`, `Test2PCComEscrowEntrePrepareECommitERollbackSeSemSaldo`
