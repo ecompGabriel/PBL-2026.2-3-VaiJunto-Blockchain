@@ -428,47 +428,48 @@ go run ./cmd/simulator -passageiros 30
 ```
 
 ### 10.3 Executar em 3 Computadores Distintos no Laboratório (1 Empresa por Máquina)
-Cada computador do laboratório (ex.: via acesso `ssh -p <porta> <usuario>@<ip>`) executa 1 nó da rede. Substitua `IP1`, `IP2` e `IP3` pelos IPs reais de cada máquina (`hostname -I`):
+Cada computador do laboratório (ex.: via acesso `ssh -p <porta> <usuario>@<ip>`) executa 1 nó da rede (`172.16.201.14` para **Empresa A**, `172.16.201.16` para **Empresa B** e `172.16.201.13` para **Empresa C**):
 
 ```bash
-# Em cada máquina, construir a imagem:
+# Em cada máquina, atualizar e construir a imagem:
+git pull origin main
 docker build -t vaijunto-node .
 ```
 
-**PC 1 (`IP1` — Empresa A):**
+**PC 1 (`172.16.201.14` — Empresa A):**
 ```bash
 docker rm -f empresa-a
 docker run -d --name empresa-a \
   -e VAIJUNTO_EMPRESA_ID=empresa-a \
   -e VAIJUNTO_TCP_LISTEN=:3080 \
   -e VAIJUNTO_REST_LISTEN=:3090 \
-  -e VAIJUNTO_PARCEIROS="empresa-b=http://IP2:3090,empresa-c=http://IP3:3090" \
+  -e VAIJUNTO_PARCEIROS="empresa-b=http://172.16.201.16:3090,empresa-c=http://172.16.201.13:3090" \
   -p 3080:3080 -p 3090:3090 \
   -v dados-empresa-a:/app/dados \
   vaijunto-node
 ```
 
-**PC 2 (`IP2` — Empresa B):**
+**PC 2 (`172.16.201.16` — Empresa B):**
 ```bash
 docker rm -f empresa-b
 docker run -d --name empresa-b \
   -e VAIJUNTO_EMPRESA_ID=empresa-b \
   -e VAIJUNTO_TCP_LISTEN=:3080 \
   -e VAIJUNTO_REST_LISTEN=:3090 \
-  -e VAIJUNTO_PARCEIROS="empresa-a=http://IP1:3090,empresa-c=http://IP3:3090" \
+  -e VAIJUNTO_PARCEIROS="empresa-a=http://172.16.201.14:3090,empresa-c=http://172.16.201.13:3090" \
   -p 3080:3080 -p 3090:3090 \
   -v dados-empresa-b:/app/dados \
   vaijunto-node
 ```
 
-**PC 3 (`IP3` — Empresa C):**
+**PC 3 (`172.16.201.13` — Empresa C):**
 ```bash
 docker rm -f empresa-c
 docker run -d --name empresa-c \
   -e VAIJUNTO_EMPRESA_ID=empresa-c \
   -e VAIJUNTO_TCP_LISTEN=:3080 \
   -e VAIJUNTO_REST_LISTEN=:3090 \
-  -e VAIJUNTO_PARCEIROS="empresa-a=http://IP1:3090,empresa-b=http://IP2:3090" \
+  -e VAIJUNTO_PARCEIROS="empresa-a=http://172.16.201.14:3090,empresa-b=http://172.16.201.16:3090" \
   -p 3080:3080 -p 3090:3090 \
   -v dados-empresa-c:/app/dados \
   vaijunto-node
@@ -477,14 +478,14 @@ docker run -d --name empresa-c \
 Para rodar os clientes e o simulador em qualquer um dos computadores apontando para os nós do laboratório:
 ```bash
 # Passageiro ou Motorista:
-docker run -it --rm -e VAIJUNTO_SERVER=IP1:3080 vaijunto-node /app/passenger-client
-docker run -it --rm -e VAIJUNTO_SERVER=IP2:3080 vaijunto-node /app/driver-client
+docker run -it --rm -e VAIJUNTO_SERVER=172.16.201.14:3080 vaijunto-node /app/passenger-client
+docker run -it --rm -e VAIJUNTO_SERVER=172.16.201.16:3080 vaijunto-node /app/driver-client
 
 # Auditor Independente consultando os 3 computadores:
-docker run -it --rm -e VAIJUNTO_AUDITOR_NOS="http://IP1:3090,http://IP2:3090,http://IP3:3090" vaijunto-node /app/auditor-client
+docker run -it --rm -e VAIJUNTO_AUDITOR_NOS="http://172.16.201.14:3090,http://172.16.201.16:3090,http://172.16.201.13:3090" vaijunto-node /app/auditor-client
 
 # Simulador de carga concorrente disparando contra os 3 servidores reais (TCP + REST):
-docker run --rm vaijunto-node /app/simulator -passageiros 30 -ips IP1,IP2,IP3
+docker run --rm vaijunto-node /app/simulator -passageiros 30 -ips 172.16.201.14,172.16.201.16,172.16.201.13
 ```
 
 ### 10.4 Suíte de Testes Automatizados (`-race`)
