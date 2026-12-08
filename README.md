@@ -474,7 +474,7 @@ docker run -d --name empresa-c \
   vaijunto-node
 ```
 
-Para rodar os clientes em qualquer um dos computadores apontando para os nós do laboratório:
+Para rodar os clientes e o simulador em qualquer um dos computadores apontando para os nós do laboratório:
 ```bash
 # Passageiro ou Motorista:
 docker run -it --rm -e VAIJUNTO_SERVER=IP1:3080 vaijunto-node /app/passenger-client
@@ -482,6 +482,9 @@ docker run -it --rm -e VAIJUNTO_SERVER=IP2:3080 vaijunto-node /app/driver-client
 
 # Auditor Independente consultando os 3 computadores:
 docker run -it --rm -e VAIJUNTO_AUDITOR_NOS="http://IP1:3090,http://IP2:3090,http://IP3:3090" vaijunto-node /app/auditor-client
+
+# Simulador de carga concorrente disparando contra os 3 servidores reais (TCP + REST):
+docker run --rm vaijunto-node /app/simulator -passageiros 30 -ips IP1,IP2,IP3
 ```
 
 ### 10.4 Suíte de Testes Automatizados (`-race`)

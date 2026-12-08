@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"vaijunto/internal/consorcio"
 	"vaijunto/internal/domain"
 	"vaijunto/internal/ledger"
+	"vaijunto/internal/protocol"
 	"vaijunto/internal/search"
 	"vaijunto/internal/store"
 )
@@ -37,15 +41,37 @@ type MetricasSimulacao struct {
 
 func main() {
 	numPassageiros := flag.Int("passageiros", 30, "Número de passageiros concorrentes")
+	ipsFlag := flag.String("ips", "", "IPs ou endereços dos 3 servidores (A,B,C) separados por vírgula (ex.: 172.16.201.14,172.16.201.16,172.16.201.13)")
+	restFlag := flag.String("rest", "", "URLs REST opcionais dos 3 servidores separadas por vírgula (padrão: http://<ip>:3090)")
 	flag.Parse()
 
-	log.Printf("Iniciando Simulador Autônomo com Blockchain (%d passageiros simultâneos)...", *numPassageiros)
+	brutoIPs := strings.TrimSpace(*ipsFlag)
+	if brutoIPs == "" {
+		brutoIPs = strings.TrimSpace(os.Getenv("VAIJUNTO_SIM_IPS"))
+	}
 
-	metricas := ExecutarCenarioCarga(*numPassageiros, nil)
+	var metricas MetricasSimulacao
+	modo := "Emulação Local (em memória)"
+	if brutoIPs != "" {
+		enderecosTCP, urlsREST, err := normalizarEnderecosRemotos(brutoIPs, *restFlag)
+		if err != nil {
+			log.Fatalf("Configuração inválida de IPs remotos: %v", err)
+		}
+		modo = fmt.Sprintf("Remoto (3 servidores reais: %s)", strings.Join(enderecosTCP, ", "))
+		log.Printf("Iniciando Simulador no %s (%d passageiros simultâneos)...", modo, *numPassageiros)
+		metricas, err = ExecutarCenarioCargaRemoto(*numPassageiros, enderecosTCP, urlsREST)
+		if err != nil {
+			log.Fatalf("Erro ao executar simulação remota: %v", err)
+		}
+	} else {
+		log.Printf("Iniciando Simulador Autônomo com Blockchain (%d passageiros simultâneos)...", *numPassageiros)
+		metricas = ExecutarCenarioCarga(*numPassageiros, nil)
+	}
 
 	fmt.Println("==================================================")
 	fmt.Println("RELATÓRIO DO SIMULADOR DE CARGA E BLOCKCHAIN (Problema 3)")
 	fmt.Println("==================================================")
+	fmt.Printf("Modo de Execução: %s\n", modo)
 	fmt.Printf("Passageiros Simultâneos: %d\n", *numPassageiros)
 	fmt.Printf("Total de Reservas Tentadas: %d\n", metricas.TotalRequisicoes)
 	fmt.Printf("Reservas Confirmadas (2PC + Escrow): %d\n", metricas.Sucessos)
@@ -357,4 +383,356 @@ func (r *roundTripperRoteador) RoundTrip(req *http.Request) (*http.Response, err
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
 	return recorder.Result(), nil
+}
+
+func normalizarEnderecosRemotos(brutoIPs, brutoREST string) ([]string, []string, error) {
+	partes := strings.Split(brutoIPs, ",")
+	enderecosTCP := make([]string, 0, len(partes))
+	urlsREST := make([]string, 0, len(partes))
+
+	for _, item := range partes {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		item = strings.TrimPrefix(item, "http://")
+		item = strings.TrimPrefix(item, "https://")
+		item = strings.TrimRight(item, "/")
+
+		host := item
+		tcpAddr := ""
+		if strings.Contains(item, ":") {
+			h, _, err := net.SplitHostPort(item)
+			if err != nil {
+				return nil, nil, fmt.Errorf("endereço inválido %q: %w", item, err)
+			}
+			host = h
+			tcpAddr = item
+		} else {
+			tcpAddr = net.JoinHostPort(host, "3080")
+		}
+
+		enderecosTCP = append(enderecosTCP, tcpAddr)
+		urlsREST = append(urlsREST, fmt.Sprintf("http://%s:3090", host))
+	}
+
+	if len(enderecosTCP) < 3 {
+		return nil, nil, fmt.Errorf("informe os 3 servidores (Empresa A, B e C) separados por vírgula; recebido %d", len(enderecosTCP))
+	}
+
+	if strings.TrimSpace(brutoREST) != "" {
+		partesREST := strings.Split(brutoREST, ",")
+		customREST := make([]string, 0, len(partesREST))
+		for _, u := range partesREST {
+			u = strings.TrimRight(strings.TrimSpace(u), "/")
+			if u == "" {
+				continue
+			}
+			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				u = "http://" + u
+			}
+			customREST = append(customREST, u)
+		}
+		if len(customREST) != len(enderecosTCP) {
+			return nil, nil, fmt.Errorf("a flag -rest deve informar a mesma quantidade de servidores (%d)", len(enderecosTCP))
+		}
+		urlsREST = customREST
+	}
+
+	return enderecosTCP, urlsREST, nil
+}
+
+type clienteSimTCP struct {
+	conn     net.Conn
+	encoder  *json.Encoder
+	decoder  *json.Decoder
+	contador uint64
+}
+
+func conectarSimTCP(endereco string) (*clienteSimTCP, error) {
+	conn, err := net.DialTimeout("tcp", endereco, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return &clienteSimTCP{
+		conn:    conn,
+		encoder: json.NewEncoder(conn),
+		decoder: json.NewDecoder(conn),
+	}, nil
+}
+
+func (c *clienteSimTCP) fechar() {
+	if c != nil && c.conn != nil {
+		_ = c.conn.Close()
+	}
+}
+
+func (c *clienteSimTCP) enviar(operacao string, dados any, destino any) (protocol.Resposta, error) {
+	dadosJSON, err := json.Marshal(dados)
+	if err != nil {
+		return protocol.Resposta{}, err
+	}
+
+	id := fmt.Sprintf("sim-req-%d", atomic.AddUint64(&c.contador, 1))
+	req := protocol.Requisicao{
+		Versao:   protocol.VersaoAtual,
+		ID:       id,
+		Operacao: operacao,
+		Dados:    dadosJSON,
+	}
+
+	if err := c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return protocol.Resposta{}, err
+	}
+	if err := c.encoder.Encode(req); err != nil {
+		return protocol.Resposta{}, err
+	}
+	if err := c.conn.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return protocol.Resposta{}, err
+	}
+
+	var resp protocol.Resposta
+	if err := c.decoder.Decode(&resp); err != nil {
+		return protocol.Resposta{}, err
+	}
+	if resp.Sucesso && destino != nil && len(resp.Dados) > 0 {
+		if err := json.Unmarshal(resp.Dados, destino); err != nil {
+			return protocol.Resposta{}, err
+		}
+	}
+	return resp, nil
+}
+
+func (c *clienteSimTCP) registrarEAutenticar(usuarioID, senha, perfil string) error {
+	resp, err := c.enviar("registrar_usuario", protocol.RegistrarUsuario{
+		UsuarioID: usuarioID,
+		Senha:     senha,
+		Perfil:    perfil,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if !resp.Sucesso {
+		return fmt.Errorf("cadastro recusado (%s): %s", usuarioID, resp.Mensagem)
+	}
+	resp, err = c.enviar("iniciar_sessao", protocol.IniciarSessao{
+		UsuarioID: usuarioID,
+		Senha:     senha,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if !resp.Sucesso {
+		return fmt.Errorf("login recusado (%s): %s", usuarioID, resp.Mensagem)
+	}
+	return nil
+}
+
+// ExecutarCenarioCargaRemoto dispara carga concorrente TCP/REST contra os 3 servidores reais (ex.: em 3 PCs).
+func ExecutarCenarioCargaRemoto(quantidadePassageiros int, enderecosTCP []string, urlsREST []string) (MetricasSimulacao, error) {
+	if quantidadePassageiros <= 0 {
+		return MetricasSimulacao{}, fmt.Errorf("quantidade de passageiros deve ser positiva")
+	}
+	if len(enderecosTCP) < 2 || len(urlsREST) < 3 {
+		return MetricasSimulacao{}, fmt.Errorf("necessário configurar ao menos os 3 servidores do consórcio")
+	}
+
+	runID := fmt.Sprintf("%d", time.Now().UnixNano()%1000000)
+	cidadeOrigem := "SimOrigem-" + runID
+	cidadeMeio := "SimMeio-" + runID
+	cidadeDestino := "SimDestino-" + runID
+	motA := "sim-mot-a-" + runID
+	motB := "sim-mot-b-" + runID
+
+	// 1. Conecta nos nós A e B para cadastrar motoristas e publicar os trechos conectados de 5 vagas.
+	cliMotA, err := conectarSimTCP(enderecosTCP[0])
+	if err != nil {
+		return MetricasSimulacao{}, fmt.Errorf("falha ao conectar na Empresa A (%s): %w", enderecosTCP[0], err)
+	}
+	defer cliMotA.fechar()
+
+	cliMotB, err := conectarSimTCP(enderecosTCP[1])
+	if err != nil {
+		return MetricasSimulacao{}, fmt.Errorf("falha ao conectar na Empresa B (%s): %w", enderecosTCP[1], err)
+	}
+	defer cliMotB.fechar()
+
+	if err := cliMotA.registrarEAutenticar(motA, "senha123", protocol.PerfilMotorista); err != nil {
+		return MetricasSimulacao{}, err
+	}
+	if err := cliMotB.registrarEAutenticar(motB, "senha123", protocol.PerfilMotorista); err != nil {
+		return MetricasSimulacao{}, err
+	}
+
+	inicioCaronaA := time.Now().Add(4 * time.Hour).UTC().Truncate(time.Second)
+	resp, err := cliMotA.enviar("criar_carona", protocol.CriarCarona{
+		ID:              "sim-car-a-" + runID,
+		HorarioSaida:    inicioCaronaA.Format(time.RFC3339),
+		Rota:            []string{cidadeOrigem, cidadeMeio},
+		Capacidade:      5,
+		PrecosCentavos:  []int64{1000},
+		DuracoesMinutos: []int{60},
+	}, nil)
+	if err != nil || !resp.Sucesso {
+		return MetricasSimulacao{}, fmt.Errorf("erro ao criar carona na Empresa A: err=%v resp=%+v", err, resp)
+	}
+
+	resp, err = cliMotB.enviar("criar_carona", protocol.CriarCarona{
+		ID:              "sim-car-b-" + runID,
+		HorarioSaida:    inicioCaronaA.Add(2 * time.Hour).Format(time.RFC3339),
+		Rota:            []string{cidadeMeio, cidadeDestino},
+		Capacidade:      5,
+		PrecosCentavos:  []int64{1500},
+		DuracoesMinutos: []int{60},
+	}, nil)
+	if err != nil || !resp.Sucesso {
+		return MetricasSimulacao{}, fmt.Errorf("erro ao criar carona na Empresa B: err=%v resp=%+v", err, resp)
+	}
+
+	// 2. Abre conexões TCP para os passageiros e deposita 25 reais em cada carteira.
+	const depositoInicial int64 = 25
+	clientesPass := make([]*clienteSimTCP, quantidadePassageiros)
+	for i := 0; i < quantidadePassageiros; i++ {
+		cliPass, err := conectarSimTCP(enderecosTCP[0])
+		if err != nil {
+			return MetricasSimulacao{}, fmt.Errorf("falha ao conectar passageiro %d na Empresa A (%s): %w", i, enderecosTCP[0], err)
+		}
+		clientesPass[i] = cliPass
+		defer cliPass.fechar()
+
+		passID := fmt.Sprintf("sim-pass-%s-%d", runID, i)
+		if err := cliPass.registrarEAutenticar(passID, "senha123", protocol.PerfilPassageiro); err != nil {
+			return MetricasSimulacao{}, err
+		}
+		respDep, err := cliPass.enviar("depositar_tokens", protocol.DepositarTokens{
+			Valor:  depositoInicial,
+			Motivo: "deposito-simulador",
+		}, nil)
+		if err != nil || !respDep.Sucesso {
+			return MetricasSimulacao{}, fmt.Errorf("falha ao depositar 25 reais para %s: err=%v resp=%+v", passID, err, respDep)
+		}
+	}
+
+	// 3. Dispara os passageiros simultaneamente disputando as 5 vagas via TCP + 2PC + Blockchain.
+	var sucessos int64
+	var falhas int64
+	var wg sync.WaitGroup
+	barreiraInicio := make(chan struct{})
+	dataBusca := inicioCaronaA.Add(-time.Hour).Format(time.RFC3339)
+
+	inicio := time.Now()
+	for i := 0; i < quantidadePassageiros; i++ {
+		wg.Add(1)
+		go func(id int, cli *clienteSimTCP) {
+			defer wg.Done()
+			<-barreiraInicio
+
+			var itinerarios []protocol.ItinerarioEncontrado
+			respBusca, err := cli.enviar("buscar_itinerarios", protocol.BuscarItinerarios{
+				Origem:             cidadeOrigem,
+				Destino:            cidadeDestino,
+				QuantidadeAssentos: 1,
+				DataDesejada:       dataBusca,
+			}, &itinerarios)
+			if err != nil || !respBusca.Sucesso || len(itinerarios) == 0 {
+				atomic.AddInt64(&falhas, 1)
+				return
+			}
+
+			refs := make([]protocol.ReferenciaTrecho, 0, len(itinerarios[0].Trechos))
+			for _, t := range itinerarios[0].Trechos {
+				refs = append(refs, protocol.ReferenciaTrecho{
+					EmpresaID: t.EmpresaID,
+					CaronaID:  t.CaronaID,
+					Ordem:     t.Ordem,
+				})
+			}
+
+			idReserva := fmt.Sprintf("res-sim-%s-%d", runID, id)
+			respRes, err := cli.enviar("confirmar_reserva", protocol.ConfirmarReserva{
+				IDReserva:          idReserva,
+				QuantidadeAssentos: 1,
+				Trechos:            refs,
+			}, nil)
+			if err != nil || !respRes.Sucesso {
+				atomic.AddInt64(&falhas, 1)
+				return
+			}
+
+			atomic.AddInt64(&sucessos, 1)
+
+			// Conclui a viagem (ESCROW_RELEASE) e registra avaliação na blockchain.
+			_, _ = cli.enviar("concluir_viagem", protocol.ConcluirViagem{
+				IDReserva: idReserva,
+			}, nil)
+
+			alvoPub := ""
+			if len(itinerarios[0].Trechos) > 0 {
+				alvoPub = itinerarios[0].Trechos[0].MotoristaPubKey
+			}
+			_, _ = cli.enviar("registrar_reputacao", protocol.RegistrarReputacao{
+				IDReserva:     idReserva,
+				AlvoUsuarioID: motA,
+				AlvoPubKey:    alvoPub,
+				Categoria:     ledger.CategoriaAvaliacao,
+				Nota:          5,
+				Comentario:    "viagem simulada no consorcio real",
+			}, nil)
+		}(i, clientesPass[i])
+	}
+
+	close(barreiraInicio)
+	wg.Wait()
+	duracao := time.Since(inicio)
+
+	// 4. Consulta os saldos finais dos motoristas/passageiros e verifica consistência das 3 cadeias REST.
+	var cartA, cartB protocol.CarteiraUsuario
+	_, _ = cliMotA.enviar("consultar_carteira", struct{}{}, &cartA)
+	_, _ = cliMotB.enviar("consultar_carteira", struct{}{}, &cartB)
+
+	somaSaldos := cartA.Saldo + cartB.Saldo
+	for _, cli := range clientesPass {
+		var cartP protocol.CarteiraUsuario
+		_, _ = cli.enviar("consultar_carteira", struct{}{}, &cartP)
+		somaSaldos += cartP.Saldo
+	}
+
+	httpClient := &http.Client{Timeout: 3 * time.Second}
+	var alturaBase int64
+	var hashBase string
+	consistentes := true
+
+	for idx, baseURL := range urlsREST {
+		respHTTP, err := httpClient.Get(baseURL + "/api/v1/ledger/status")
+		if err != nil {
+			consistentes = false
+			continue
+		}
+		var st consorcio.StatusLedgerResponse
+		errDec := json.NewDecoder(respHTTP.Body).Decode(&st)
+		_ = respHTTP.Body.Close()
+		if errDec != nil || respHTTP.StatusCode != http.StatusOK || !st.Integra {
+			consistentes = false
+			continue
+		}
+		if idx == 0 {
+			alturaBase = st.Altura
+			hashBase = st.UltimoHash
+		} else if st.Altura != alturaBase || st.UltimoHash != hashBase {
+			consistentes = false
+		}
+	}
+
+	totalEmitido := int64(quantidadePassageiros) * depositoInicial
+	return MetricasSimulacao{
+		TotalRequisicoes:       int64(quantidadePassageiros),
+		Sucessos:               sucessos,
+		FalhasOuAbortos:        falhas,
+		BlocosConfirmados:      alturaBase,
+		TokensMotoristaA:       cartA.Saldo,
+		TokensMotoristaB:       cartB.Saldo,
+		CadeiasConsistentes:    consistentes,
+		ConservacaoTokensExata: somaSaldos == totalEmitido,
+		TempoTotal:             duracao,
+	}, nil
 }
